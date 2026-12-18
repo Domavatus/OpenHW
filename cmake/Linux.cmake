@@ -27,6 +27,10 @@ if(NOT HW_DXC_EXECUTABLE)
 endif()
 
 include(FetchContent)
+FetchContent_Declare(stb_truetype
+    URL https://raw.githubusercontent.com/nothings/stb/f0569113c93ad095470c54bf34a17b36646bbbb5/stb_truetype.h
+    URL_HASH SHA256=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
+    DOWNLOAD_NO_EXTRACT TRUE)
 FetchContent_Declare(vulkan_headers
     GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
     GIT_TAG 29f979ee5aa58b7b005f805ea8df7a855c39ff37)
@@ -54,7 +58,7 @@ set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
 set(DXHEADERS_BUILD_TEST OFF CACHE BOOL "" FORCE)
 set(DXHEADERS_BUILD_GOOGLE_TEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(vulkan_headers volk spirv_headers directx_headers directxmath
-    directxtex mingw_directx_headers)
+    directxtex mingw_directx_headers stb_truetype)
 target_link_libraries(volk PUBLIC Vulkan::Headers)
 
 # The shared sources address volk through renamed symbols (VulkanDispatch.h).
@@ -261,6 +265,7 @@ add_executable(homeworld
     "${HW_SOURCE_DIR}/src/ThirdParty/LZSS/LZSS.c"
     ${HW_ENGINE_CXX} ${HW_LINUX_SOURCES} ${HW_MISSION_SOURCES} "${HW_WRAPPED_FUNCTIONS}")
 set_target_properties(homeworld PROPERTIES OUTPUT_NAME openhw)
+target_include_directories(homeworld PRIVATE "${stb_truetype_SOURCE_DIR}")
 # Every participant of an online match must compute the same results, so the
 # game uses its own math and sorting on all platforms. See Deterministic.h.
 file(GLOB HW_MATH_SOURCES CONFIGURE_DEPENDS "${HW_SOURCE_DIR}/src/ThirdParty/musl-math/*.c")

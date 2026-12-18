@@ -19,7 +19,8 @@ cmake --build out/linux
 HW_Data="/path/to/Homeworld1Classic/Data" out/linux/openhw /window /width 1280 /height 800
 ```
 
-Settings, saves and crash logs are kept in `~/.homeworld`.
+CMake downloads the pinned `stb_truetype.h` (v1.26) on first configuration and
+verifies its SHA-256 checksum. Settings, saves and crash logs are kept in `~/.homeworld`.
 
 ## Verification
 

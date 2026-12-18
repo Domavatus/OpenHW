@@ -101,9 +101,9 @@ Intel and XeSS are trademarks of Intel Corporation.
 
 ## stb headers
 
-`src/ThirdParty/stb` contains single-header libraries from the stb project
-(`stb_truetype.h` is used by the Linux build only).
-Their dual MIT/public-domain notices are embedded in the source headers.
+`src/ThirdParty/stb` contains `stb_image.h` and `stb_image_write.h`. The Linux
+build fetches `stb_truetype.h` v1.26 separately via CMake FetchContent.
+Each header includes its MIT and public-domain license options.
 
 - https://github.com/nothings/stb
 
