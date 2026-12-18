@@ -1028,6 +1028,15 @@ bool32 modernAsteroidRender(const Asteroid *asteroid, sdword lod)
     glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE,
                  modernAsteroidMaterialDiffuse[typeIndex]);
     glColor4ub(255, 255, 255, 255);
+#ifdef HW_ENABLE_D3D12_NATIVE_RASTER
+    /* The native rasterizers take normal/ORM/emission maps from the current
+       surface material. Name this rock's own set; otherwise it borrows the
+       maps (and engine-idle texture blend) of whichever ship mesh happened
+       to be drawn just before it. */
+    hwglCaptureEngineIdle(-1.0f);
+    hwglSurfaceMaterial(type->materialRegistered ? (const void *)type : NULL);
+    hwglSurfaceEmission(0.0f);
+#endif
 
     glPushMatrix();
     glScalef(radius, radius, radius);
@@ -1077,6 +1086,9 @@ bool32 modernAsteroidRender(const Asteroid *asteroid, sdword lod)
     glDisableClientState(GL_VERTEX_ARRAY);
     glPopMatrix();
     glPopAttrib();
+#ifdef HW_ENABLE_D3D12_NATIVE_RASTER
+    hwglSurfaceMaterial(NULL);
+#endif
 
     /* Native compatibility material state is global rather than part of the
        emulated attribute stack. Return it to the neutral legacy expectation. */
