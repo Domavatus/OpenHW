@@ -813,6 +813,53 @@ void smTickTextDraw(void)
 }
 
 /*-----------------------------------------------------------------------------
+    Resource asteroids on the sensors map. The original drew harvestable rocks
+    as GL points of size 2 (large) or 1, but the native renderers rasterize
+    every point at one pixel, which left the rocks fainter than the fuzzy
+    space-dust points. Draw them as solid screen-space squares instead, sized
+    for the display, so large rocks stay distinct from uncollectable dust.
+-----------------------------------------------------------------------------*/
+#define SM_ResourceDotsMax 2048
+static struct { sdword x, y, size; color c; } smResourceDots[SM_ResourceDotsMax];
+static sdword smResourceDotCount = 0;
+
+static void smResourceDotAdd(hmatrix *modelView, hmatrix *projection, vector *position, color c, bool32 large)
+{
+    hvector objectPos, cameraSpace, screenSpace;
+    sdword unit = max(1, MAIN_WindowHeight / 540);
+
+    if (smResourceDotCount >= SM_ResourceDotsMax) return;
+    memcpy(&objectPos, position, sizeof(vector));
+    objectPos.w = 1.0f;
+    hmatMultiplyHMatByHVec(&cameraSpace, modelView, &objectPos);
+    hmatMultiplyHMatByHVec(&screenSpace, projection, &cameraSpace);
+    if (screenSpace.z <= 0.0f || screenSpace.w == 0.0f) return;
+    smResourceDots[smResourceDotCount].x = primGLToScreenX(screenSpace.x / screenSpace.w);
+    smResourceDots[smResourceDotCount].y = primGLToScreenY(screenSpace.y / screenSpace.w);
+    smResourceDots[smResourceDotCount].size = large ? 2 + 2 * unit : 1 + unit;
+    smResourceDots[smResourceDotCount].c = c;
+    smResourceDotCount++;
+}
+
+/* Call between primModeSet2() and primModeClear2(). */
+static void smResourceDotsFlush(void)
+{
+    sdword i;
+    rectangle rect;
+
+    for (i = 0; i < smResourceDotCount; i++)
+    {
+        sdword half = smResourceDots[i].size / 2;
+        rect.x0 = smResourceDots[i].x - half;
+        rect.y0 = smResourceDots[i].y - half;
+        rect.x1 = rect.x0 + smResourceDots[i].size;
+        rect.y1 = rect.y0 + smResourceDots[i].size;
+        primRectSolid2(&rect, smResourceDots[i].c);
+    }
+    smResourceDotCount = 0;
+}
+
+/*-----------------------------------------------------------------------------
     Name        : smBlobDrawClear
     Description : Render all the ships inside a blob.  This would be for blobs
                     with player ships or when player has full sensors researched.
@@ -1063,32 +1110,14 @@ justRenderAsDot:
                 }
                 radius = obj->staticinfo->staticheader.staticCollInfo.collspheresize;
 
-                if (radius > SM_LargeResourceSize)
-                {
-                    pointSize = 2.0f;
-                    //glPointSize(2.0f);
-                }
                 rndTextureEnable(FALSE);
 #if TO_STANDARD_COLORS
                 c = teResourceColor;
 #else
                 c = obj->staticinfo->staticheader.LOD->pointColor;
 #endif
-                if ((!smBigPoints) && pointSize != 1.0f && ((Ship *)obj)->collInfo.selCircleRadius > 0.0f)
-                {
-                    dbgAssertOrIgnore(nBigDots < SM_NumberBigDots);
-                    bigDot[nBigDots].x = ((Ship *)obj)->collInfo.selCircleX;
-                    bigDot[nBigDots].y = ((Ship *)obj)->collInfo.selCircleY;
-                    bigDot[nBigDots].c = c;
-                    nBigDots++;
-                }
-                else
-                {
-                    glPointSize(pointSize);
-                    primPoint3(&obj->posinfo.position, c);     //everything is rendered as a point
-                    glPointSize(1.0f);
-                }
-                pointSize = 1.0f;
+                smResourceDotAdd(modelView, projection, &obj->posinfo.position, c,
+                                 radius > SM_LargeResourceSize);
                 break;
             case OBJ_NebulaType:
             case OBJ_GasType:
@@ -1205,7 +1234,7 @@ renderDerelictAsDot:
     }
     glDisable(GL_BLEND);
 
-    if (smBlurryIndex > 0 || nShipTOs > 0 || nBigDots > 0)
+    if (smBlurryIndex > 0 || nShipTOs > 0 || nBigDots > 0 || smResourceDotCount > 0)
     {
         toicon *icon;
         color col;
@@ -1216,6 +1245,7 @@ renderDerelictAsDot:
         {
             primBlurryPoint22(blurry->x, blurry->y, blurry->c);
         }
+        smResourceDotsFlush();
 
         for (index = 0; index < nShipTOs; index++)
         {
@@ -1595,28 +1625,8 @@ void smBlobDrawCloudy(Camera *camera, blob *thisBlob, hmatrix *modelView, hmatri
 #endif
                 radius = obj->staticinfo->staticheader.staticCollInfo.collspheresize;
 
-                if (radius > SM_LargeResourceSize)
-                {
-                    pointSize = 2.0f;
-                }
-                else
-                {
-                    pointSize = 1.0f;
-                }
-                if ((!smBigPoints) && pointSize != 1.0f && ((Ship *)obj)->collInfo.selCircleRadius > 0.0f)
-                {
-                    dbgAssertOrIgnore(nBigDots < SM_NumberBigDots);
-                    bigDot[nBigDots].x = ((Ship *)obj)->collInfo.selCircleX;
-                    bigDot[nBigDots].y = ((Ship *)obj)->collInfo.selCircleY;
-                    bigDot[nBigDots].c = c;
-                    nBigDots++;
-                }
-                else
-                {
-                    glPointSize(pointSize);
-                    primPoint3(&obj->posinfo.position, c);
-                    glPointSize(1.0f);
-                }
+                smResourceDotAdd(modelView, projection, &obj->posinfo.position, c,
+                                 radius > SM_LargeResourceSize);
                 break;
             case OBJ_DerelictType:
                 if (((Derelict *)obj)->derelicttype == Crate)
@@ -1654,13 +1664,14 @@ void smBlobDrawCloudy(Camera *camera, blob *thisBlob, hmatrix *modelView, hmatri
 dontRenderThisResource:;
     }
 
-    if (smBlurryIndex > 0 || nBigDots > 0)
+    if (smBlurryIndex > 0 || nBigDots > 0 || smResourceDotCount > 0)
     {
         primModeSet2();
         for (blurry = smBlurryArray; smBlurryIndex > 0; smBlurryIndex--, blurry++)
         {
             primBlurryPoint22(blurry->x, blurry->y, blurry->c);
         }
+        smResourceDotsFlush();
         for (index = 0; index < nBigDots; index++)
         {
             rect.x0 = primGLToScreenX(bigDot[index].x);
