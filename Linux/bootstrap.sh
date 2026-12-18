@@ -11,7 +11,7 @@ for tool in cmake ninja bison flex python3 git curl g++; do
 done
 if ((${#missing[@]})); then
     echo "Missing tools: ${missing[*]}" >&2
-    echo "Debian/Ubuntu: sudo apt install build-essential cmake ninja-build bison flex python3 git curl libsdl2-dev" >&2
+    echo "Debian/Ubuntu: sudo apt install build-essential cmake ninja-build bison flex python3 git curl libsdl2-dev libssl-dev" >&2
     exit 1
 fi
 

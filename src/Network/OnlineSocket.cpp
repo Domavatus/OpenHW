@@ -3,8 +3,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include <windows.h>
+#include "../Linux/WebSocket.h"
 #endif
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -13,11 +17,12 @@
 #include <string>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 static_assert(sizeof(OHConfig)==660 && sizeof(OHSlot)==68 && sizeof(OHLoad)==668,"Protocol ABI changed");
-#ifdef _WIN32
 namespace {
 struct Message {unsigned type;std::vector<unsigned char> data;};
+#ifdef _WIN32
 struct Connection {
     std::atomic<bool> stop{false},connected{false};
     std::atomic<HINTERNET> socket{nullptr},request{nullptr};
@@ -109,6 +114,59 @@ struct Connection {
         {std::lock_guard lock(mutex);if(status.rfind("Connected",0)==0)status="Disconnected from server";}
     }
 };
+#else
+/* One thread owns the socket and serves both queues. */
+struct Connection {
+    std::atomic<bool> stop{false},connected{false};
+    WebSocket socket;
+    std::thread reader;
+    std::mutex mutex;
+    struct {WebSocket &socket;void notify_one(){socket.wake();}} wake{socket};
+    std::deque<Message> incoming,outgoing;
+    size_t inboundBytes=0,outboundBytes=0;
+    std::string status="Offline";
+    ~Connection(){close();}
+    void setStatus(const std::string &text){std::lock_guard lock(mutex);status=text;}
+    void close() {
+        stop=true;connected=false;socket.wake();
+        if(reader.joinable())reader.join();
+        std::lock_guard lock(mutex);incoming.clear();outgoing.clear();inboundBytes=outboundBytes=0;
+    }
+    bool transmit() {
+        while(!stop) {
+            Message msg;
+            {std::lock_guard lock(mutex);if(outgoing.empty())return true;
+                msg=std::move(outgoing.front());outgoing.pop_front();outboundBytes-=msg.data.size();}
+            OHHeader header{{'O','H','M','P'},OH_PROTOCOL,(uint16_t)msg.type,(uint32_t)msg.data.size()};
+            std::vector<unsigned char> bytes((unsigned char*)&header,(unsigned char*)&header+sizeof(header));
+            bytes.insert(bytes.end(),msg.data.begin(),msg.data.end());
+            if(!socket.send(bytes.data(),bytes.size()))return false;
+        }
+        return false;
+    }
+    bool accept(const std::vector<unsigned char> &bytes) {
+        OHHeader header{};if(bytes.size()<sizeof(header))return false;std::memcpy(&header,bytes.data(),sizeof(header));
+        if(std::memcmp(header.magic,"OHMP",4)||header.version!=OH_PROTOCOL||header.length>OH_MAX_MESSAGE||bytes.size()!=sizeof(header)+header.length)return false;
+        std::lock_guard lock(mutex);if(incoming.size()>=256 || inboundBytes+header.length>2*1024*1024)return false;
+        incoming.push_back({header.type,std::vector<unsigned char>(bytes.begin()+sizeof(header),bytes.end())});inboundBytes+=header.length;
+        return true;
+    }
+    void receive(OHHello hello) {
+        const char *overrideUrl=std::getenv("OPENHW_MULTIPLAYER_URL");std::string error;
+        if(!socket.open(overrideUrl&&*overrideUrl?overrideUrl:"https://openhw.tech/multiplayer/v1",stop,error)){setStatus(error);stop=true;return;}
+        {std::lock_guard lock(mutex);status="Connected / create or join a room";
+            outgoing.push_back({OH_HELLO,std::vector<unsigned char>((unsigned char*)&hello,(unsigned char*)&hello+sizeof(hello))});outboundBytes+=sizeof(hello);}
+        connected=true;
+        std::vector<unsigned char> bytes;
+        while(!stop && transmit()) {
+            const auto event=socket.receive(bytes,OH_MAX_MESSAGE+sizeof(OHHeader));
+            if(event==WebSocket::Event::Closed || (event==WebSocket::Event::Message && !accept(bytes)))break;
+        }
+        connected=false;stop=true;socket.close();
+        {std::lock_guard lock(mutex);if(status.rfind("Connected",0)==0)status="Disconnected from server";}
+    }
+};
+#endif
 Connection connection;
 }
 extern "C" void hwOnlineFingerprint(unsigned char output[32]) {
@@ -161,9 +219,8 @@ extern "C" int hwOnlineProbeMain(void) {
                 hwOnlineSend(OH_LEAVE,nullptr,0);leaving=true;
             }
         }
-        Sleep(10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     char status[256];hwOnlineStatus(status,sizeof(status));
     std::fprintf(stderr,"ONLINE probe failed: %s\n",status);hwOnlineDisconnect();return 1;
 }
-#endif

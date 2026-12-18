@@ -2858,7 +2858,7 @@ sdword musicEventPlay(sdword tracknum)
     MUSICSTREAM *pmstream;
     if(cataAudioActive())return cataMusicPlay(tracknum,FALSE);
     if(cataMusicTrack>=0)cataMusicStop(-1,0.0f);
-    if(tracknum<0 || musictranslatetracknum(tracknum)<0 || musictranslatetracknum(tracknum)>=musicheader->numstreams)return SOUND_ERR;
+    if(musicheader==NULL || tracknum<0 || musictranslatetracknum(tracknum)<0 || musictranslatetracknum(tracknum)>=musicheader->numstreams)return SOUND_ERR;
     pmstream = &musicheader->mstreams[musictranslatetracknum(tracknum)];
 
     if (enableSpeech)

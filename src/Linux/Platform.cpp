@@ -1,10 +1,9 @@
 // Start-up, data discovery and services that Windows builds get from
-// WindowsInstall.cpp, WindowsDiagnostics.cpp and WinHTTP.
+// WindowsInstall.cpp and WindowsDiagnostics.cpp.
 #include <windows.h>
 #include "WindowsDiagnostics.h"
 #include "WindowsInstall.h"
-#include "../Network/OnlineClient.h"
-#include "OnlineBuild.h"
+#include "OpenHWArchive.h"
 #include <SDL2/SDL.h>
 #include <csignal>
 #include <execinfo.h>
@@ -99,24 +98,3 @@ extern "C" void hwWindowsDiagnosticsInstall(void)
 #if HW_ENABLE_DIAGNOSTICS
 extern "C" int hwDiagnosticsDisabled(void) { return 0; }
 #endif
-
-// The internet lobby uses WinHTTP WebSockets. Until a Linux transport exists,
-// the menu reports that plainly instead of pretending to connect.
-namespace { const char *onlineStatus = "Offline"; }
-extern "C" void hwOnlineFingerprint(unsigned char output[32])
-{
-    const char *hex = OH_BUILD_FINGERPRINT;
-    for (unsigned i = 0; i < 32; ++i) {
-        unsigned value = 0;
-        std::sscanf(hex + i * 2, "%2x", &value);
-        output[i] = static_cast<unsigned char>(value);
-    }
-}
-extern "C" void hwOnlineConnect(const char *) { onlineStatus = "Online play is not available on Linux yet"; }
-extern "C" void hwOnlineDisconnect(void) { onlineStatus = "Offline"; }
-extern "C" int hwOnlineConnected(void) { return 0; }
-extern "C" int hwOnlineSend(unsigned, const void *, size_t) { return 0; }
-extern "C" int hwOnlineReceive(unsigned *, void *, size_t *) { return 0; }
-extern "C" void hwOnlineStatus(char *text, size_t capacity) { std::snprintf(text, capacity, "%s", onlineStatus); }
-extern "C" int hwOnlineProbeRequested(int, char **) { return 0; }
-extern "C" int hwOnlineProbeMain(void) { return 1; }

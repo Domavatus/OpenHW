@@ -242,7 +242,9 @@ int hwDedicatedMain(int argc, char **argv)
     determCompPlayer=TRUE;
     {
         char archiveError[512]={0};
-        if(!openhwArchiveMount(L"OpenHW-HW1.obig",archiveError,sizeof(archiveError))) {
+        /* Without an imported archive, HW_Data may name an original data
+           folder; utyGameSystemsPreInit then opens its Homeworld.big. */
+        if(!openhwArchiveMount(L"OpenHW-HW1.obig",archiveError,sizeof(archiveError)) && !getenv("HW_Data")) {
             fprintf(stderr,"SERVER archive: %s\n",archiveError);return 3;
         }
     }
