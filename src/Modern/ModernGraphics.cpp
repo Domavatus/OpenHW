@@ -596,8 +596,10 @@ float3 BackgroundDisplaySample(float2 uv)
 
 float3 BloomExtract(float2 uv)
 {
-    // The bloom kernel crosses silhouettes. Keep all its taps branch-free.
-    float3 sampleColor = SceneSample(saturate(uv), false);
+    /* The bloom kernel crosses silhouettes. An opaque tap skips the sky sample:
+       its background term is multiplied by zero coverage, so the result is the
+       same and 13 taps save their background reads on ships. */
+    float3 sampleColor = SceneSample(saturate(uv), true);
     float luminance = Luminance(sampleColor);
     /* A soft knee keeps ordinary ship paint out of bloom while allowing
        engines, weapon FX, suns and bright sky regions to spread. */
