@@ -175,7 +175,7 @@ int hwglGetClipPlaneEye(float equation[4]);
 #ifdef __cplusplus
 }
 
-#if defined(_WIN32) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
+#if (defined(_WIN32) || defined(HW_LINUX)) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
 struct ID3D12Resource;
 namespace hwlegacyd3d12 {
 // Render-thread setting. Optional FX storage is allocated during replay only.

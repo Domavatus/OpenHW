@@ -77,6 +77,10 @@
     #include "WindowsDiagnostics.h"
     #include "WindowsInstall.h"
     #include "WindowsSplash.h"
+#elif defined(HW_LINUX)
+    #include "ModernGraphics.h"
+    #include "WindowsDiagnostics.h"
+    #include "WindowsInstall.h"
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -102,7 +106,7 @@ bool32 mainSafeGL = FALSE;
 udword* devTable = NULL;
 sdword  devTableLength = 0;
 
-static bool32 mainActuallyQuit = TRUE;
+bool32 mainActuallyQuit = TRUE;
 
 bool32 selectedRES = FALSE;
 bool32 selectedDEVICE = TRUE;
@@ -139,7 +143,7 @@ sdword mainHeightAdd = 0;
 int mainWindowWidth = 1024;
 int mainWindowHeight = 768;
 int mainWindowDepth = 32;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(HW_LINUX)
 void *ghMainWindow = NULL;
 void *ghInstance = NULL;
 #endif
@@ -2559,6 +2563,8 @@ int main (int argc, char* argv[])
     SDL_LogSetOutputFunction(discardSdlDiagnostic, NULL);
 #endif
     hwWindowsSplashTaskComplete("main.diagnostics", HW_ENABLE_DIAGNOSTICS ? "Crash reporting ready" : "Game systems ready");
+#elif defined(HW_LINUX)
+    if (!hwWindowsInstallPrepare()) return 1;
 #endif
     mainStartupStage("process entry");
 
@@ -2653,8 +2659,12 @@ int main (int argc, char* argv[])
     hwWindowsSplashTaskComplete("main.commandline", "Launch options applied");
 #endif
     mainStartupStage("command line processed");
+#ifdef HW_LINUX
+    mainGraphicsApi = HW_MODERN_API_VULKAN;
+#else
     mainGraphicsApi = mainGraphicsApi == HW_MODERN_API_VULKAN
         ? HW_MODERN_API_VULKAN : HW_MODERN_API_DIRECTX12;
+#endif
     hwModernGraphicsSetGraphicsApi(mainGraphicsApi);
 #ifdef _WIN32
     hwWindowsSplashTaskBegin("main.runtime", "Loading graphics runtimes and upscaling support");

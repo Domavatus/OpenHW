@@ -3,7 +3,7 @@
 
 #include "DiagnosticPolicy.h"
 
-#if HW_ENABLE_DIAGNOSTICS && defined(_WIN32) && defined(HW_ENABLE_D3D12_BACKEND)
+#if HW_ENABLE_DIAGNOSTICS && (defined(_WIN32) || defined(HW_LINUX)) && defined(HW_ENABLE_D3D12_BACKEND)
 #define HW_RENDER_CPU_PHASES(X) \
     X(FrameSetup) \
     X(LegacyFrame) \

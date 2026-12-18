@@ -145,6 +145,7 @@ bool8 fileMakeDirectory(const char *directoryName);
 bool8 fileMakeDestinationDirectory(const char *fileName);
 bool32 fileExistsInBigFile(char *fileName);
 bool32 fileExists(char *fileName, udword flags);
+bool8 fileNameCorrectCase(char *fileName);
 sdword fileSizeGet(char *fileName, udword flags);
 
 void logfileClear(char *logfile);

@@ -77,7 +77,7 @@ static std::chrono::steady_clock::time_point performanceClockNow()
                                    : std::chrono::steady_clock::now();
 }
 
-#if HW_ENABLE_DIAGNOSTICS && defined(_WIN32) && defined(HW_ENABLE_D3D12_BACKEND)
+#if HW_ENABLE_DIAGNOSTICS && (defined(_WIN32) || defined(HW_LINUX)) && defined(HW_ENABLE_D3D12_BACKEND)
 namespace {
 using RenderCpuClock = std::chrono::steady_clock;
 
@@ -181,7 +181,7 @@ static void recordPresentedFrame(unsigned int count = 1)
 {
     presentedFrameRate.presented(std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count(), count);
-#if defined(_WIN32)
+#ifdef _WIN32
     if (hwWindowsSplashIsActive() && hwWindowsSplashTaskIsRunning("main.firstframe")) {
         if (hwModernGraphicsIsD3D11()) {
             // A successful fallback frame resolves the unused D3D12 path,
@@ -202,7 +202,7 @@ extern "C" float hwModernGraphicsGetFramesPerSecond(void)
     return presentedFrameRate.value();
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(HW_LINUX)
 
 #include <windows.h>
 #include <psapi.h>
@@ -5054,7 +5054,7 @@ void transition(ID3D12GraphicsCommandList *commandList, ID3D12Resource *resource
 // surrogate test triangle. Temporary, sparse capture until shafts are verified.
 void consumeShaftCapture(D3D12FrameContext &frame)
 {
-#if HW_ENABLE_DIAGNOSTICS
+#if HW_ENABLE_DIAGNOSTICS && defined(_WIN32)
 
     if (!frame.shaftCapturePending) return;
     wchar_t directory[32768] = {};
@@ -6745,6 +6745,11 @@ void transition(ID3D12GraphicsCommandList *commands, ID3D12Resource *resource,
 }
 }
 
+#if defined(HW_LINUX)
+// Native Vulkan is the only renderer; saved DirectX choices map onto it.
+static int requestedGraphicsApi=HW_MODERN_API_VULKAN;
+extern "C" void hwModernGraphicsSetGraphicsApi(int) {}
+#else
 static int requestedGraphicsApi=HW_MODERN_API_DIRECTX12;
 extern "C" void hwModernGraphicsSetGraphicsApi(int api)
 {
@@ -6757,6 +6762,7 @@ extern "C" void hwModernGraphicsSetGraphicsApi(int api)
     }
     if(arguments)LocalFree(arguments);
 }
+#endif
 extern "C" int hwModernGraphicsGetGraphicsApi(void) {return requestedGraphicsApi;}
 #if defined(HW_ENABLE_VULKAN)
 static void reportNativeGraphicsFailure() {

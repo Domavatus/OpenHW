@@ -42,6 +42,7 @@
 #include "Tweak.h"
 #include "Universe.h"
 #include "uiscale.h"
+sdword cmUpdateFactory(Ship* shipfactory);
 
 /*=============================================================================
     Definitions:

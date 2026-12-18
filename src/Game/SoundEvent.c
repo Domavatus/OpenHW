@@ -45,6 +45,7 @@ static void hwModernGraphicsBeginAudioWork(void (*function)(void)) { if(function
 #include "ConsMgr.h"
 #include "LaunchMgr.h"
 #include "ResearchGUI.h"
+#include "UnivUpdate.h"
 
 #define DIRECTSOUND     1
 #define SE_MAX_STRIKECRAFT  10

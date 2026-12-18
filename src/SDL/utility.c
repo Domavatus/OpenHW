@@ -88,6 +88,7 @@
 #include "ShipView.h"
 #include "SinglePlayer.h"
 #include "SoundEvent.h"
+#include "soundlow.h"
 #include "SpaceObj.h"
 #include "Stats.h"
 #include "StatScript.h"
@@ -132,8 +133,10 @@
 #else
     #include <sys/mman.h>
     #include <unistd.h>
+  #ifndef HW_LINUX
     #include <X11/Xlib.h>
     #include <X11/keysym.h>
+  #endif
 #endif
 
 #ifdef _MSC_VER
@@ -3747,6 +3750,8 @@ void *utyGrowthHeapAlloc(sdword size)
     dbgAssertOrIgnore(size > 0);
 #ifdef _WIN32
     return((void *)VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE));
+#elif defined(HW_LINUX)
+    return calloc(1, (size_t)size); /* munmap() would need the size back */
 #else
     return mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 #endif
@@ -3765,6 +3770,8 @@ void utyGrowthHeapFree(void *heap)
     BOOL result;
     result = VirtualFree(heap, 0, MEM_RELEASE);
     dbgAssertOrIgnore(result);
+#elif defined(HW_LINUX)
+    free(heap);
 #elif defined(__aarch64__)
     int result;
     result = munmap(heap, 0);
@@ -4074,8 +4081,8 @@ char* utyGameSystemsPreInit(void)
 #else
         long phys_pages = sysconf(_SC_PHYS_PAGES);
         long page_size = sysconf (_SC_PAGE_SIZE);
-        newSize = (sdword)((real32)phys_pages * (real32)page_size
-            * MEM_HeapDefaultScalar);
+        newSize = (sdword)min((double)phys_pages * (double)page_size
+            * MEM_HeapDefaultScalar, (double)MEM_HeapDefaultMax);
 #endif
         if (newSize > MEM_HeapSizeDefault)
         {
@@ -4090,6 +4097,9 @@ char* utyGameSystemsPreInit(void)
         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 #endif
 
+#ifndef _WIN32
+    if (utyMemoryHeap == MAP_FAILED) utyMemoryHeap = NULL;
+#endif
     if (utyMemoryHeap == NULL)
     {
         sprintf(errorString, "Error allocating heap of size %u", MemoryHeapSize);
@@ -4673,7 +4683,7 @@ char* utyGameSystemsPreShutdown(void)
         bool32 result = VirtualFree(utyMemoryHeap, 0, MEM_RELEASE);
         dbgAssertOrIgnore(result);
 #else
-        dbgAssertAlwaysDo(munmap(utyMemoryHeap, 0) != -1);
+        dbgAssertAlwaysDo(munmap(utyMemoryHeap, MemoryHeapSize + sizeof(memcookie) * 4) != -1);
 #endif
         utyClear(SSA_MemoryHeap);
     }
@@ -4702,6 +4712,10 @@ char *utyGameSystemsShutdown(void)
 {
     // close the autorun lock file
     if(utyLockFilehandle != 0) fileClose(utyLockFilehandle);
+
+#ifdef HW_LINUX
+    soundHostStop();
+#endif
 
     // save the game options
     utyOptionsFileWrite();
@@ -5026,7 +5040,7 @@ char *utyGameSystemsShutdown(void)
         dbgAssertOrIgnore(result != NULL);
 #else
         int result;
-        result = munmap(utyMemoryHeap, 0);
+        result = munmap(utyMemoryHeap, MemoryHeapSize + sizeof(memcookie) * 4);
         dbgAssertOrIgnore(result != -1);
 #endif
         utyClear(SSA_MemoryHeap);
@@ -5275,7 +5289,7 @@ void utyToggleKeyStatesRestore(void)
 {
     SDL_Keymod target = 0;
     const Uint8* state = SDL_GetKeyboardState(NULL);
-#if !defined(_WIN32) && !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
+#if !defined(_WIN32) && !defined(HW_LINUX) && !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
     SDL_GetWindowWMInfo(sdlwindow,&info);
@@ -5301,7 +5315,7 @@ void utyToggleKeyStatesRestore(void)
 
         // Simulate a key release
         keybd_event( VK_CAPITAL, 0x45, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
-#elif !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
+#elif !defined(HW_LINUX) && !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
         xe.xkey.keycode = XKeysymToKeycode(info.info.x11.display, XK_Caps_Lock);
 
         // Simulate a key press
@@ -5324,7 +5338,7 @@ void utyToggleKeyStatesRestore(void)
 
         // Simulate a key release
         keybd_event( VK_SCROLL, 0x45, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
-#elif !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
+#elif !defined(HW_LINUX) && !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
         xe.xkey.keycode = XKeysymToKeycode(info.info.x11.display, XK_Scroll_Lock);
 
         // Simulate a key press
@@ -5346,7 +5360,7 @@ void utyToggleKeyStatesRestore(void)
 
         // Simulate a key release
         keybd_event( VK_NUMLOCK, 0x45, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
-#elif !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
+#elif !defined(HW_LINUX) && !defined(_MACOSX) && !defined(__EMSCRIPTEN__)
         xe.xkey.keycode = XKeysymToKeycode(info.info.x11.display, XK_Num_Lock);
 
         // Simulate a key press

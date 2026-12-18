@@ -156,6 +156,9 @@ sdword soundinit(bool32 mode);
 sdword soundreinit();
 void soundrestore(void);
 void soundclose(void);
+#ifdef HW_LINUX
+void soundHostStop(void);
+#endif
 void soundupdate(void);
 
 void soundpause(bool32 bPause);

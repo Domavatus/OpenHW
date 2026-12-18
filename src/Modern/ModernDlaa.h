@@ -1,7 +1,7 @@
 #ifndef HW_MODERN_DLAA_H
 #define HW_MODERN_DLAA_H
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(HW_LINUX)
 
 #include <d3d12.h>
 #include <dxgi1_6.h>

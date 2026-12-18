@@ -1,4 +1,12 @@
 /* The editor DLL creates a WebView directly inside SDL's existing client area. */
+#ifndef _WIN32
+/* The HOD editor is a Windows WebView2 component. */
+static char hodNotice[192];
+static void hodWorkshopClose(void) {}
+static int hodWorkshopActive(void) { return 0; }
+static void hodWorkshopOpen(void)
+{ snprintf(hodNotice,sizeof(hodNotice),"The HOD editor is available on Windows only."); }
+#else
 #include <windows.h>
 #include <SDL2/SDL_syswm.h>
 #include "../Modern/OpenHWShipDocument.h"
@@ -70,3 +78,4 @@ static void hodWorkshopOpen(void)
     if(hodAddedClip)SetWindowLongPtrW(hodParent,GWL_STYLE,GetWindowLongPtrW(hodParent,GWL_STYLE)|WS_CLIPCHILDREN);
     hodVisible=1;hodNotice[0]=0;
 }
+#endif

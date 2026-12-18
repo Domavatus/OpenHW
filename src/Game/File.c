@@ -346,7 +346,7 @@ static void fileNameReducePath (char* pathName)
 ----------------------------------------------------------------------------*/
 #if FILE_CASE_INSENSITIVE_SEARCH
 
-static bool8 fileNameCorrectCase (char* fileName)
+bool8 fileNameCorrectCase (char* fileName)
 {
     char fileNameCopy[PATH_MAX + 1];
     char* pChar;
@@ -634,7 +634,7 @@ static bool8 fileNameCorrectCase (char* fileName)
    when we don't want to manually perform case-insensitive searches yet still
    give the same results on platforms that use case-insensitive file
    systems. */
-static bool8 fileNameCorrectCase (char* fileName)
+bool8 fileNameCorrectCase (char* fileName)
 {
     char fileNameCopy[PATH_MAX + 1];
     struct stat fileInfo;
@@ -2072,7 +2072,10 @@ char *filePathPrepend(char *fileName, udword flags)
         /* Initial portable setups placed the legacy audio streams in Data.
            Resolve them locally there if no root override exists. This lets a
            binary-only update repair startup without reimporting any assets. */
-        if (getenv("HW_PORTABLE_ROOT") &&
+        if (
+#ifndef HW_LINUX /* installs there read the streams from the retail Data too */
+            getenv("HW_PORTABLE_ROOT") &&
+#endif
             (!strcmp(fileName,"HW_Music.wxd") || !strcmp(fileName,"HW_comp.vce") ||
              !strcmp(fileName,"HW_Comp.vce")))
         {

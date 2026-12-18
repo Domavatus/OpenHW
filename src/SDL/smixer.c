@@ -61,7 +61,7 @@ void soundStreamBus(int handle, int bus)
 
 /* function prototypes */
 void isoundmixerthreadSDL(void *dummy);
-void isoundmixerqueueSDL();
+void isoundmixerqueueSDL(Uint8 *stream, int len);
 sdword isoundmixerprocess(void *pBuf1, udword nSize1, void *pBuf2, udword nSize2);
 sdword isoundmixerdecodeEffect(sbyte *readptr, real32 *writeptr1, real32 *writeptr2, ubyte *exponent, sdword size, uword bitrate, EFFECT *effect);
 #define isoundmixerdecode(a, b, c, d, e, f)		isoundmixerdecodeEffect(a, b, c, d, e, f, NULL);

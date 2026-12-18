@@ -17,7 +17,7 @@
 extern "C" int hwglGetClipPlaneEye(float equation[4]);
 #endif
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(HW_LINUX)
 
 #include <algorithm>
 #include <array>

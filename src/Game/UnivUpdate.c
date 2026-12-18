@@ -84,6 +84,7 @@
 
 #ifdef HW_ENABLE_D3D12_BACKEND
 #include "ModernGraphics.h"
+void gunNewGimbleUpdateCoordSys(Gun *gun,GunStatic *gunstatic);
 
 /* Collision is authoritative for weapon contact.  This light is independent
    of optional/LOD-limited ETG hit artwork, so every resolved weapon hit can

@@ -55,7 +55,16 @@
 #include "Sensors.h"
 #include "ShipView.h"
 #include "Mesh.h"
-#include "Mex.h"
+#include "MEX.h"
+#include "CataclysmLinking.h"
+#ifdef HW_LINUX
+#define HW_UI_EDITION "MODERN LINUX EDITION"
+#define HW_UI_RENDERER "VULKAN / NATIVE UI"
+#else
+#define HW_UI_EDITION "MODERN WINDOWS EDITION"
+#define HW_UI_RENDERER "DIRECT3D 12 / DXR / NATIVE UI"
+#endif
+#include "MultiplayerGame.h"
 #include "LOD.h"
 #include "Trails.h"
 #include "SoundEvent.h"
@@ -6781,7 +6790,7 @@ static void muiDrawMain(regionhandle region)
         line = muiMainHeadingLine(layout.heading, 1);
         muiTextCentered(&line, muiPaper, "CATACLYSM", muiHeadingFont);
         line = muiMainHeadingLine(layout.heading, 2);
-        muiTextCentered(&line, muiMuted, "MODERN WINDOWS EDITION", muiBodyFont);
+        muiTextCentered(&line, muiMuted, HW_UI_EDITION, muiBodyFont);
     }
     else
     {
@@ -6790,7 +6799,7 @@ static void muiDrawMain(regionhandle region)
         muiFill(&rail, colRGBA(13, 22, 29, 246));
         muiText(uiScaleSize(38), uiScaleSize(34), muiSignal, "RELIC / 1999", muiBodyFont);
         muiText(uiScaleSize(38), uiScaleSize(68), muiPaper, "HOMEWORLD", muiHeadingFont);
-        muiText(uiScaleSize(38), uiScaleSize(98), muiMuted, "MODERN WINDOWS EDITION", muiBodyFont);
+        muiText(uiScaleSize(38), uiScaleSize(98), muiMuted, HW_UI_EDITION, muiBodyFont);
     }
     primLine2(rail.x1, 0, rail.x1, rail.y1, muiLineSoft);
 
@@ -6893,7 +6902,7 @@ static void muiDrawMain(regionhandle region)
         muiText(uiScaleSize(38), MAIN_WindowHeight - uiScaleSize(60), muiMuted,
                 "A RECONSTRUCTION OF THE ORIGINAL JOURNEY", muiBodyFont);
         muiText(uiScaleSize(38), MAIN_WindowHeight - uiScaleSize(34), muiDisabled,
-                "DIRECT3D 12 / DXR / NATIVE UI", muiBodyFont);
+                HW_UI_RENDERER, muiBodyFont);
         if (cataPreview && muiEnsureArtwork(MUI_ART_CATA_TITLE))
         {
             rectangle cover = muiRect(rail.x1 + uiScaleSize(24), uiScaleSize(26),

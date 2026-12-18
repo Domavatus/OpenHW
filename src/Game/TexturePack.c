@@ -200,8 +200,16 @@ bool32 texturePackRead(const char *path, void *destination, sdword size)
     return TRUE;
 }
 #else
-sdword texturePackFileSize(const char *path) { (void)path; return -1; }
+#include <string.h>
+sdword texturePackFileSize(const char *path)
+{ int size; return openhwArchiveView(path, &size) ? size : -1; }
 bool32 texturePackRead(const char *path, void *destination, sdword size)
-{ (void)path; (void)destination; (void)size; return FALSE; }
+{
+    int obigSize;
+    const void *obig = openhwArchiveView(path, &obigSize);
+    if (!obig || !destination || size != obigSize) return FALSE;
+    memcpy(destination, obig, (size_t)size);
+    return TRUE;
+}
 bool32 texturePackLooseOverridesEnabled(void) { return TRUE; }
 #endif

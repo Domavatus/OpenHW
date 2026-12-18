@@ -9,6 +9,8 @@
 #include "VulkanFullRasterShaders.h"
 #include "VulkanBackgroundShaders.h"
 #include "OpenMWCloudNoise.h"
+#if defined(_WIN32)
+#define HW_VULKAN_VENDOR_SDKS 1
 #include "VulkanVendorIncludes.h"
 #include "VulkanFidelityShaderFix.h"
 #include <sl.h>
@@ -16,6 +18,10 @@
 #include <sl_dlss_d.h>
 #include <sl_helpers_vk.h>
 #include <xess/xess_vk.h>
+#else
+#define HW_VULKAN_VENDOR_SDKS 0
+#include <SDL2/SDL_vulkan.h>
+#endif
 #include <filesystem>
 #include <mutex>
 #include <stdexcept>
@@ -311,10 +317,15 @@ VkPipeline pipeline(const RasterCommand &command,bool sky,bool shadow=false,unsi
 }
 #include "NativeVulkanRaytracing.inc"
 #include "NativeVulkanComposite.inc"
+#if HW_VULKAN_VENDOR_SDKS
 #include "NativeVulkanStreamline.inc"
 #include "NativeVulkanXess.inc"
 #include "NativeVulkanEffectGuides.inc"
 #include "NativeVulkanFidelityFX.inc"
+#else
+#include "NativeVulkanEffectGuides.inc"
+#include "NativeVulkanNoVendors.inc"
+#endif
 #include "NativeVulkanRasterLighting.inc"
 #include "NativeVulkanBackground.inc"
 
@@ -469,19 +480,26 @@ void setFrameLighting(const HWModernMapLightEmitter *map,unsigned mapCount,const
     for(unsigned i=0;mission&&i<missionCount;i++){const auto&l=mission[i];if(l.enabled)add(l.position,l.direction,l.color,l.intensity*authored,l.radius,l.coneAngle,l.edgeAngle,l.type);}
     for(unsigned i=0;dynamic&&i<dynamicCount;i++){const auto&l=dynamic[i];float p[3];for(unsigned j=0;j<3;j++)p[j]=l.shape==HW_MODERN_LIGHT_LINE?(l.position[j]+l.endPosition[j])*.5f:l.position[j];add(p,l.direction,l.color,l.intensity*fxStrength,l.radius,0,0,1);}
 }
+static void shutdownVendorRuntimes() {
+#if HW_VULKAN_VENDOR_SDKS
+    shutdownNativeXess();shutdownNativeStreamline();
+#endif
+}
 void shutdown() {
     readRasterMaterial=nullptr;nativeLiveMaterials.clear();nativeLiveTextures.clear();nativeLiveRayMaterials.clear();
     auto cancelledCaptures=std::move(frameCaptureRequests);frameCaptureRequests.clear();
     for(const auto &capture:cancelledCaptures)capture.callback(nullptr,0,0,capture.user);
-    ready=false;opened=false;if(!device){shutdownNativeXess();shutdownNativeStreamline();if(instance){if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);vkDestroyInstance(instance,nullptr);}instance={};surface={};debugMessenger={};return;}
+    ready=false;opened=false;if(!device){shutdownVendorRuntimes();if(instance){if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);vkDestroyInstance(instance,nullptr);}instance={};surface={};debugMessenger={};return;}
     vkDeviceWaitIdle(device);shutdownRays();textures.clear();materials.clear();aliases.clear();sharedMaterialImages.clear();white.reset();destroySwapchain();releaseNativeReconstruction();shutdownComposite();shutdownRasterLighting();
-    shutdownBackgrounds();shutdownNativeEffectGuides();shutdownNativeXess();shutdownNativeStreamline();
+    shutdownBackgrounds();shutdownNativeEffectGuides();shutdownVendorRuntimes();
     for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
     for(auto module:{vertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
     for(auto &sample:rasterSamplers){if(sample)vkDestroySampler(device,sample,nullptr);sample={};}
     if(sampler)vkDestroySampler(device,sampler,nullptr);if(comparisonSampler)vkDestroySampler(device,comparisonSampler,nullptr);sampler=comparisonSampler={};
     if(pipelineLayout)vkDestroyPipelineLayout(device,pipelineLayout,nullptr);pipelineLayout={};if(descriptorLayout)vkDestroyDescriptorSetLayout(device,descriptorLayout,nullptr);descriptorLayout={};if(uploadPool)vkDestroyCommandPool(device,uploadPool,nullptr);uploadPool={};
+#if HW_VULKAN_VENDOR_SDKS
     if(fidelityModule){FreeLibrary(fidelityModule);fidelityModule={};fidelity={};}
+#endif
     vkDestroyDevice(device,nullptr);device={};if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);surface={};if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);debugMessenger={};vkDestroyInstance(instance,nullptr);instance={};physical={};queue={};frameIndex=0;
 }
 bool initialize(void *window,unsigned w,unsigned h) try {
@@ -490,10 +508,18 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     check(volkInitialize(),"load Vulkan driver");
     uint32_t loaderVersion=VK_API_VERSION_1_0;if(vkEnumerateInstanceVersion)check(vkEnumerateInstanceVersion(&loaderVersion),"query Vulkan loader version");
     if(loaderVersion<VK_API_VERSION_1_2)throw std::runtime_error("The installed Vulkan driver requires Vulkan 1.2 or newer");
-    nativeInstanceVersion=std::min(loaderVersion,uint32_t(VK_API_VERSION_1_3));initializeNativeStreamline();
+    nativeInstanceVersion=std::min(loaderVersion,uint32_t(VK_API_VERSION_1_3));
+#if HW_VULKAN_VENDOR_SDKS
+    initializeNativeStreamline();
     std::vector<const char*> extensions={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
     initializeNativeXess(extensions);
     for(const auto &requirements:nativeSlRequirements)for(unsigned i=0;i<requirements.vkNumInstanceExtensions;++i)appendExtension(extensions,requirements.vkInstanceExtensions[i]);
+#else
+    auto *sdlWindow=static_cast<SDL_Window*>(window);unsigned sdlExtensions=0;
+    if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,nullptr))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
+    std::vector<const char*> extensions(sdlExtensions);
+    if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,extensions.data()))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
+#endif
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};application.pApplicationName="OpenHW";application.apiVersion=nativeInstanceVersion;
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};info.pApplicationInfo=&application;
     const char*layer="VK_LAYER_KHRONOS_validation";char debug[4]{};bool validation=GetEnvironmentVariableA("HW_VULKAN_VALIDATION",debug,sizeof(debug))&&debug[0]=='1';
@@ -501,12 +527,16 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     info.enabledExtensionCount=unsigned(extensions.size());info.ppEnabledExtensionNames=extensions.data();
     check(vkCreateInstance(&info,nullptr,&instance),"create instance");volkLoadInstance(instance);
     if(validation){VkDebugUtilsMessengerCreateInfoEXT messenger{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};messenger.messageSeverity=VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;messenger.messageType=VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;messenger.pfnUserCallback=debugCallback;check(vkCreateDebugUtilsMessengerEXT(instance,&messenger,nullptr,&debugMessenger),"validation messenger");}
+#if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR win32{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};win32.hinstance=GetModuleHandleW(nullptr);win32.hwnd=static_cast<HWND>(window);check(vkCreateWin32SurfaceKHR(instance,&win32,nullptr,&surface),"create Windows surface");
+#else
+    if(!SDL_Vulkan_CreateSurface(sdlWindow,instance,&surface))throw std::runtime_error(std::string("create window surface: ")+SDL_GetError());
+#endif
     uint32_t count=0;check(vkEnumeratePhysicalDevices(instance,&count,nullptr),"enumerate GPUs");std::vector<VkPhysicalDevice> candidates(count);check(vkEnumeratePhysicalDevices(instance,&count,candidates.data()),"enumerate GPUs");
     int best=-1;for(auto candidate:candidates){VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(candidate,&p);VkPhysicalDeviceFeatures features;vkGetPhysicalDeviceFeatures(candidate,&features);if(p.apiVersion<VK_API_VERSION_1_2||!features.shaderClipDistance||!features.textureCompressionBC)continue;
         uint32_t n=0;check(vkEnumerateDeviceExtensionProperties(candidate,nullptr,&n,nullptr),"device extensions");std::vector<VkExtensionProperties> available(n);check(vkEnumerateDeviceExtensionProperties(candidate,nullptr,&n,available.data()),"device extensions");bool swap=false;for(auto&e:available)if(!strcmp(e.extensionName,VK_KHR_SWAPCHAIN_EXTENSION_NAME))swap=true;if(!swap)continue;
         vkGetPhysicalDeviceQueueFamilyProperties(candidate,&n,nullptr);std::vector<VkQueueFamilyProperties> families(n);vkGetPhysicalDeviceQueueFamilyProperties(candidate,&n,families.data());
-        for(uint32_t i=0;i<n;++i){VkBool32 present=VK_FALSE;check(vkGetPhysicalDeviceSurfaceSupportKHR(candidate,i,surface,&present),"presentation support");int score=p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?2:1;if(present&&((families[i].queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))==(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))&&score>best){physical=candidate;family=i;properties=p;best=score;}}}
+        for(uint32_t i=0;i<n;++i){VkBool32 present=VK_FALSE;check(vkGetPhysicalDeviceSurfaceSupportKHR(candidate,i,surface,&present),"presentation support");int score=p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?3:p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU?2:1;/* Never prefer a software device. */if(present&&((families[i].queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))==(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))&&score>best){physical=candidate;family=i;properties=p;best=score;}}}
     if(!physical)throw std::runtime_error("No Vulkan 1.2 GPU with presentation, clip distances and BC textures");
     vkGetPhysicalDeviceMemoryProperties(physical,&memoryProperties);
     uint32_t familyCount=0;vkGetPhysicalDeviceQueueFamilyProperties(physical,&familyCount,nullptr);
@@ -539,6 +569,7 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     nativeFidelitySupported=enabled.shaderStorageImageReadWithoutFormat&&enabled.shaderStorageImageWriteWithoutFormat&&derivatives.computeDerivativeGroupLinear;
     raySupported=raySupported&&v12.bufferDeviceAddress&&v12.shaderSampledImageArrayNonUniformIndexing&&v12.descriptorBindingPartiallyBound&&v12.scalarBlockLayout&&enabled.shaderStorageImageReadWithoutFormat&&enabled.shaderStorageImageWriteWithoutFormat&&acceleration.accelerationStructure&&rayPipeline.rayTracingPipeline&&rayQuery.rayQuery;
     if(raySupported)for(auto name:rayExtensions)deviceExtensions.push_back(name);else v12.pNext=&v11;
+#if HW_VULKAN_VENDOR_SDKS
     bool slCompatible=nativeSlInitialized;
     for(const auto &requirements:nativeSlRequirements)for(unsigned i=0;i<requirements.vkNumDeviceExtensions;++i)
         slCompatible=slCompatible&&hasExtension(requirements.vkDeviceExtensions[i]);
@@ -548,10 +579,17 @@ bool initialize(void *window,unsigned w,unsigned h) try {
         nativeXessSupported=nativeXessResult(nativeXess.deviceExtensions(instance,physical,&count,&required),"query device extensions");
         for(unsigned i=0;i<count&&nativeXessSupported;++i)nativeXessSupported=hasExtension(required[i]);
         if(nativeXessSupported)for(unsigned i=0;i<count;++i)appendExtension(deviceExtensions,required[i]);}
+#endif
     void *requestedFeatures=&features;
+#if HW_VULKAN_VENDOR_SDKS
     if(nativeXessSupported)nativeXessSupported=nativeXessResult(nativeXess.deviceFeatures(instance,physical,&requestedFeatures),"query device features");
+#endif
     VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};create.queueCreateInfoCount=unsigned(queueInfos.size());create.pQueueCreateInfos=queueInfos.data();create.enabledExtensionCount=unsigned(deviceExtensions.size());create.ppEnabledExtensionNames=deviceExtensions.data();create.pNext=requestedFeatures;
-    check(vkCreateDevice(physical,&create,nullptr,&device),"create device");volkLoadDevice(device);setNativeStreamlineDevice();vkGetDeviceQueue(device,family,0,&queue);vkGetDeviceQueue(device,nativeQueues.present.family,nativeQueues.present.index,&nativePresentQueue);vkGetDeviceQueue(device,nativeQueues.acquire.family,nativeQueues.acquire.index,&nativeAcquireQueue);vkGetDeviceQueue(device,nativeQueues.async.family,nativeQueues.async.index,&nativeAsyncQueue);
+    check(vkCreateDevice(physical,&create,nullptr,&device),"create device");volkLoadDevice(device);
+#if HW_VULKAN_VENDOR_SDKS
+    setNativeStreamlineDevice();
+#endif
+    vkGetDeviceQueue(device,family,0,&queue);vkGetDeviceQueue(device,nativeQueues.present.family,nativeQueues.present.index,&nativePresentQueue);vkGetDeviceQueue(device,nativeQueues.acquire.family,nativeQueues.acquire.index,&nativeAcquireQueue);vkGetDeviceQueue(device,nativeQueues.async.family,nativeQueues.async.index,&nativeAsyncQueue);
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pool.queueFamilyIndex=family;pool.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;check(vkCreateCommandPool(device,&pool,nullptr,&uploadPool),"upload pool");
     std::vector<VkDescriptorSetLayoutBinding> bindings;for(unsigned i=0;i<5;++i)bindings.push_back({i,i==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<12;++i)bindings.push_back({16+i,(i==3||i==4)?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<2;++i)bindings.push_back({32+i,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr});
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layout.bindingCount=unsigned(bindings.size());layout.pBindings=bindings.data();check(vkCreateDescriptorSetLayout(device,&layout,nullptr,&descriptorLayout),"descriptor layout");
@@ -572,11 +610,11 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     HW_DIAG_FPRINTF(stderr,"[Vulkan] Native device: %s; ray tracing %s, FSR %s, interpolation queues %s.\n",properties.deviceName,raySupported?"available":"unavailable",nativeFidelitySupported?"available":"unavailable",nativeQueues.interpolation?"available":"unavailable");return true;
 } catch(const std::exception&e){HW_DIAG_FPRINTF(stderr,"[Vulkan] Initialization failed: %s\n",e.what());shutdown();return false;}
 
-void sweepMaterialAliases() {
-    for(auto alias=aliases.begin();alias!=aliases.end();){const auto &value=alias->second;
-        const bool live=std::any_of(materials.begin(),materials.end(),[&](const auto &entry){return entry.second.backing==value.backing;});
-        if(!live)alias=aliases.erase(alias);else ++alias;
-    }
+// Only the backing a material just gave up can have lost its last user.
+std::shared_ptr<MaterialBacking> materialBackingOf(const void *id){const auto found=materials.find(id);return found==materials.end()?nullptr:found->second.backing;}
+void dropUnusedAliases(const std::shared_ptr<MaterialBacking> &released) {
+    if(!released||std::any_of(materials.begin(),materials.end(),[&](const auto &entry){return entry.second.backing==released;}))return;
+    for(auto alias=aliases.begin();alias!=aliases.end();)if(alias->second.backing==released)alias=aliases.erase(alias);else ++alias;
 }
 void registerMaterial(const void *id,const char *key,unsigned w,unsigned h,const unsigned*,const unsigned *e,const unsigned *n,const unsigned *o) {
     if(!active()||!id)return;
@@ -589,10 +627,10 @@ void registerMaterial(const void *id,const char *key,unsigned w,unsigned h,const
         // Standalone GPU harnesses may provide small local fallback inputs.
         if(!readRasterMaterial)backing.fallback[channel].assign(channels[channel],channels[channel]+size_t(w)*h);
     }
-    materials[id]=m;if(key&&*key)aliases[key]=m;sweepMaterialAliases();
+    const auto released=materialBackingOf(id);materials[id]=m;if(key&&*key)aliases[key]=m;dropUnusedAliases(released);
 }
-bool aliasMaterial(const void*id,const char*key){if(!id||!key)return false;auto found=aliases.find(key);if(found==aliases.end())return false;materials[id]=found->second;sweepMaterialAliases();return true;}
-void unregisterMaterial(const void*id){if(!device)return;vkDeviceWaitIdle(device);materials.erase(id);sweepMaterialAliases();}
+bool aliasMaterial(const void*id,const char*key){if(!id||!key)return false;auto found=aliases.find(key);if(found==aliases.end())return false;const auto released=materialBackingOf(id);materials[id]=found->second;dropUnusedAliases(released);return true;}
+void unregisterMaterial(const void*id){if(!device)return;vkDeviceWaitIdle(device);const auto released=materialBackingOf(id);materials.erase(id);dropUnusedAliases(released);}
 void beginFrame(unsigned w,unsigned h) {
     nativeRayFrameSubmitted=false;
     nativePendingReconstruction=false;

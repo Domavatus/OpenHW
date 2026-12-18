@@ -1,3 +1,7 @@
+#ifndef _WIN32
+#include <strings.h>
+#define _stricmp strcasecmp
+#endif
 #include "RemasteredVisualAsset.h"
 #include <cstdio>
 #include <cstring>

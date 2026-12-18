@@ -1,7 +1,9 @@
 #include "OnlineClient.h"
 #include "OnlineBuild.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#endif
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -13,6 +15,7 @@
 #include <cstdio>
 #include <algorithm>
 static_assert(sizeof(OHConfig)==660 && sizeof(OHSlot)==68 && sizeof(OHLoad)==668,"Protocol ABI changed");
+#ifdef _WIN32
 namespace {
 struct Message {unsigned type;std::vector<unsigned char> data;};
 struct Connection {
@@ -163,3 +166,4 @@ extern "C" int hwOnlineProbeMain(void) {
     char status[256];hwOnlineStatus(status,sizeof(status));
     std::fprintf(stderr,"ONLINE probe failed: %s\n",status);hwOnlineDisconnect();return 1;
 }
+#endif

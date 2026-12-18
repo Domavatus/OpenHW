@@ -68,6 +68,11 @@ if(BUILD_TESTING AND WIN32)
     # SDL2 target is resolved after find_package below.
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(cmake/Linux.cmake)
+    return()
+endif()
+
 if(NOT WIN32)
     message(FATAL_ERROR "The modern CMake target currently supports 64-bit Windows only.")
 endif()

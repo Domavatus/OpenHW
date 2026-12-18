@@ -106,6 +106,7 @@ extern sdword mainActiveRefreshRate;
 extern sdword mainDetectDisplayOnFirstBoot;
 extern sdword mainFrameRateLimit;
 extern sdword mainVSync;
+extern bool32 mainActuallyQuit;
 extern sdword mainUIScalePercent;
 extern bool32 mainShowFPS;
 extern sdword mainRaytracing;

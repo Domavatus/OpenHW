@@ -1,8 +1,20 @@
 // Hidden synthetic GPU verification: no game, assets, profile or desktop input.
 #include "../src/Modern/LegacyD3D12GL.cpp"
 #include <iostream>
+#if !defined(_WIN32)
+#include <SDL.h>
+#endif
 #include <DirectXPackedVector.h>
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
+#if defined(_WIN32)
+static HWND createTestWindow(){return CreateWindowExW(0,L"STATIC",L"OpenHW Vulkan verification",WS_POPUP,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);}
+static void resizeTestWindow(HWND window,int size){SetWindowPos(window,nullptr,0,0,size,size,SWP_NOACTIVATE|SWP_NOZORDER);}
+static void destroyTestWindow(HWND window){DestroyWindow(window);}
+#else
+static HWND createTestWindow(){SDL_SetMainReady();if(SDL_Init(SDL_INIT_VIDEO))throw std::runtime_error(SDL_GetError());return reinterpret_cast<HWND>(SDL_CreateWindow("OpenHW Vulkan verification",0,0,64,64,SDL_WINDOW_VULKAN|SDL_WINDOW_BORDERLESS));}
+static void resizeTestWindow(HWND window,int size){SDL_SetWindowSize(reinterpret_cast<SDL_Window*>(window),size,size);SDL_PumpEvents();}
+static void destroyTestWindow(HWND window){SDL_DestroyWindow(reinterpret_cast<SDL_Window*>(window));SDL_Quit();}
+#endif
 static unsigned rasterMaterialReads=0;
 static bool readFleetRasterMaterial(const void*,hwmodern::RayMaterialImage &result) {
     ++rasterMaterialReads;result={};result.width=result.height=1024;result.levels=1;
@@ -28,7 +40,7 @@ int main(int argc,char **argv) try {
     auto split=hwvulkan::planQueues(families,{VK_TRUE,VK_FALSE,VK_FALSE},0);require(split.interpolation&&split.present.family==0&&split.present.index==1&&split.async.family==1&&split.acquire.family==2,"split-family AMD/Intel queue allocation");
     families[2].queueCount=0;auto limited=hwvulkan::planQueues(families,{VK_TRUE,VK_FALSE,VK_FALSE},0);require(!limited.interpolation&&limited.counts[0]==1,"insufficient queues preserve the native raster renderer");}
 
-    HWND window=CreateWindowExW(0,L"STATIC",L"OpenHW Vulkan verification",WS_POPUP,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    HWND window=createTestWindow();
     require(window!=nullptr,"create hidden synthetic window");
     for(int cycle=0;cycle<2;++cycle){
         require(hwvulkan::initialize(window,64,64),"initialize Vulkan");
@@ -52,7 +64,7 @@ int main(int argc,char **argv) try {
         static int identity;const unsigned normals[]={0xffff8080u,0xff008080u},controls[]={0xff0080ffu,0xff0080ffu};
         hwvulkan::registerMaterial(&identity,"synthetic|rm-material",2,1,nullptr,nullptr,normals,controls);
         for(unsigned frame=0;frame<9;++frame){
-            unsigned size=frame<5?64:96;if(frame==5)SetWindowPos(window,nullptr,0,0,size,size,SWP_NOACTIVATE|SWP_NOZORDER);
+            unsigned size=frame<5?64:96;if(frame==5)resizeTestWindow(window,size);
             hwvulkan::beginFrame(size,size);require(hwvulkan::frameOpen(),"open Vulkan frame");
             hwglClearColor(0,0,0,1);hwglClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             hwglMatrixMode(GL_PROJECTION);hwglLoadIdentity();hwglMatrixMode(GL_MODELVIEW);hwglLoadIdentity();float view[16];hwglGetFloatv(GL_MODELVIEW_MATRIX,view);hwvulkan::beginScene(view);
@@ -179,7 +191,9 @@ int main(int argc,char **argv) try {
         hwvulkan::testRayReadback=false;
         hwmodern::CompositeSceneSnapshot composite;composite.width=composite.height=96;composite.antiAliasing=HW_MODERN_AA_FSR_NATIVE;composite.guideCameraValid=true;
         hwvulkan::NativePresenterConstants compositeConstants{};compositeConstants.displayControls=1000u|(1000u<<16);memcpy(composite.constants.data(),&compositeConstants,sizeof(compositeConstants));
-        hwvulkan::beginFrame(96,96);hwvulkan::setCompositeScene(&composite);hwvulkan::setRayScene(&scene,nullptr);require(hwvulkan::present(),"native FSR reconstruction frame");require(hwvulkan::fidelityUpscaleReady&&hwvulkan::fidelityUpscaleDispatches>0,"native FSR dispatch success");
+        hwvulkan::beginFrame(96,96);hwvulkan::setCompositeScene(&composite);hwvulkan::setRayScene(&scene,nullptr);require(hwvulkan::present(),"native FSR reconstruction frame");
+#if defined(_WIN32) // FSR, DLSS and XeSS have no Linux runtime in this build
+        require(hwvulkan::fidelityUpscaleReady&&hwvulkan::fidelityUpscaleDispatches>0,"native FSR dispatch success");
 
         composite.frameGeneration=HW_MODERN_FRAME_GENERATION_FSR_2X;
         compositeConstants.sceneCompositeEnabled=1;memcpy(composite.constants.data(),&compositeConstants,sizeof(compositeConstants));
@@ -221,6 +235,9 @@ int main(int argc,char **argv) try {
         composite.antiAliasing=HW_MODERN_AA_XESS_AA;auto xessStart=hwvulkan::nativeXessDispatches;
         for(unsigned temporal=0;temporal<3;++temporal){hwvulkan::beginFrame(96,96);hwvulkan::setCompositeScene(&composite);hwvulkan::setRayScene(&scene,nullptr);require(hwvulkan::present(),"native XeSS AA frame");}
         require(hwvulkan::nativeXessDispatches>=xessStart+3,"native XeSS Vulkan GPU dispatch");
+#else
+        compositeConstants.sceneCompositeEnabled=1;
+#endif
 
         composite.antiAliasing=HW_MODERN_AA_OFF;composite.frameGeneration=HW_MODERN_FRAME_GENERATION_OFF;
         compositeConstants.dustVolumeCount=1;compositeConstants.dustRenderEnabled=1;compositeConstants.presenterPadding[0]=8;
@@ -284,8 +301,12 @@ int main(int argc,char **argv) try {
             hwvulkan::beginFrame(128,128);require(!hwvulkan::active()&&strstr(hwvulkan::lastError(),"Vulkan result -2"),"swapchain allocation failure exposes a graphics error");
         }
         hwvulkan::testImageBudget=0;
-        hwvulkan::shutdown();require(hwvulkan::nativeImageBytes==0,"native GPU image lifetime accounting returns to zero");hwglResetAll();SetWindowPos(window,nullptr,0,0,64,64,SWP_NOACTIVATE|SWP_NOZORDER);
+        hwvulkan::shutdown();require(hwvulkan::nativeImageBytes==0,"native GPU image lifetime accounting returns to zero");hwglResetAll();resizeTestWindow(window,64);
     }
-    DestroyWindow(window);require(hwvulkan::validationErrors==0,"Vulkan validation errors");
+    destroyTestWindow(window);require(hwvulkan::validationErrors==0,"Vulkan validation errors");
+#if defined(_WIN32)
     std::cout<<"PASS: native Vulkan raster, remastered background programs, ray tracing/material guides, FSR reconstruction/frame generation, resize, shutdown and reinitialization\n";return 0;
+#else
+    std::cout<<"PASS: native Vulkan raster, remastered background programs, ray tracing/material guides, resize, shutdown and reinitialization\n";return 0;
+#endif
 }catch(const std::exception&e){std::cerr<<"FAIL: "<<e.what()<<'\n';hwvulkan::shutdown();return 1;}

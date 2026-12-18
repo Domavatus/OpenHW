@@ -7,7 +7,11 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "../Linux/Win32Files.h"
+#endif
 int shipAuthorParent(const ShipAuthorDocument*d,unsigned index){unsigned j;if(index>=d->pointCount)return -1;for(j=0;j<d->pointCount;j++)if(!strcmp(d->points[index].parent,d->points[j].name))return j;return -1;}
 int shipAuthorCategory(const ShipAuthorPoint*p){char name[64];unsigned i;
  if(p->kind!=SAP_JOINT)return p->kind;

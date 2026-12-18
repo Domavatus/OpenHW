@@ -100,6 +100,9 @@
 #if defined(HW_ENABLE_GLES) || defined(_WIN32)
 #include <SDL2/SDL_syswm.h>
 #endif
+#ifdef HW_LINUX
+#include <SDL2/SDL_vulkan.h>
+#endif
 
 #if defined _MSC_VER
 	#define isnan(x) _isnan(x)
@@ -1016,7 +1019,13 @@ bool32 setupPixelFormat()
 #ifdef HW_ENABLE_D3D12_NATIVE_RASTER
     /* RTX-0058: D3D12 owns the native window directly.  Do not request an
        SDL OpenGL window and do not create/make-current any GL context. */
+#ifdef HW_LINUX
+    /* The Vulkan surface comes from SDL, so X11 and Wayland both work. Window
+       and drawable sizes stay equal, which the mouse code relies on. */
+    flags = SDL_WINDOW_VULKAN;
+#else
     flags = SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
     if (!fullScreen)
     {
         flags |= SDL_WINDOW_RESIZABLE;
@@ -1055,7 +1064,8 @@ bool32 setupPixelFormat()
         }
     }
 #else
-    SDL_GetWindowSize(sdlwindow, &MAIN_WindowWidth, &MAIN_WindowHeight);
+    ghMainWindow = sdlwindow;
+    SDL_Vulkan_GetDrawableSize(sdlwindow, &MAIN_WindowWidth, &MAIN_WindowHeight);
 #endif
 
 #ifdef HW_ENABLE_D3D12_DIAGNOSTICS

@@ -73,7 +73,7 @@ bool armed() {
     if(temporalMode()) {
         if(state.triggered)return true;
         if(marker.empty())return false;
-        std::ifstream request(marker);
+        std::ifstream request{std::filesystem::path(marker)};
         std::string label;std::getline(request,label);
         if(label.empty()||label.size()>80||label==completedRequest)return false;
         if(!std::all_of(label.begin(),label.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_';}))return false;

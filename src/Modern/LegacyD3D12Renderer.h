@@ -1,7 +1,7 @@
 #ifndef HW_LEGACY_D3D12_RENDERER_H
 #define HW_LEGACY_D3D12_RENDERER_H
 
-#if defined(_WIN32) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
+#if (defined(_WIN32) || defined(HW_LINUX)) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
 #include <cstddef>
 #include <d3d12.h>
 #include <dxgi1_6.h>

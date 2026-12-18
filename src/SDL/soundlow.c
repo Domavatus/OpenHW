@@ -295,6 +295,25 @@ void soundrestore(void)
 }
 
 
+#ifdef HW_LINUX
+/* Stops the device callback and the streaming thread before the game data they
+   read is released. soundrestore() cannot do this here: it waits for a mixer
+   state which the SDL callback never reports. */
+void soundHostStop(void)
+{
+	int wait;
+
+	if (!soundinited) return;
+	SDL_CloseAudio();			/* returns after the last callback */
+	soundinited = FALSE;			/* ends the streaming thread */
+	for (wait = 0; streamer.status != SOUND_FREE && wait < 2000; wait++)
+	{
+		SDL_Delay(1);
+	}
+	mixer.status = SOUND_FREE;
+}
+#endif
+
 void soundpause(bool32 bPause)
 {
 	if (soundinited)

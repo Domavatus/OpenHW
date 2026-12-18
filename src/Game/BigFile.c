@@ -2622,6 +2622,9 @@ bool32 bigOpenAllBigFiles(void)
             }
         }
         
+#ifdef HW_LINUX
+        fileNameCorrectCase(bigFilePath);
+#endif
         // can't fileOpen them because fileOpen wraps the .big archives themselves
         bigFilePrecedence[bigfile_i].filePtr = fopen(bigFilePath, "rb");
         

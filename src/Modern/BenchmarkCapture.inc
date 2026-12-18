@@ -204,7 +204,7 @@ void benchmarkSampleMemory()
     DXGI_QUERY_VIDEO_MEMORY_INFO memory = {};
     if (presenter.adapter && SUCCEEDED(presenter.adapter.As(&adapter)) &&
         SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory))) {
-        benchmark.peakVram = std::max(benchmark.peakVram, memory.CurrentUsage);
+        benchmark.peakVram = std::max(benchmark.peakVram, static_cast<unsigned long long>(memory.CurrentUsage));
         benchmark.vramBudget = memory.Budget;
     } else ++benchmark.unavailableMemory;
 }

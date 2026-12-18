@@ -1,5 +1,5 @@
 #include "DiagnosticPolicy.h"
-#if defined(_WIN32) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
+#if (defined(_WIN32) || defined(HW_LINUX)) && defined(HW_ENABLE_D3D12_NATIVE_RASTER)
 
 #include <windows.h>
 #include <SDL2/SDL_opengl.h>
@@ -7,7 +7,9 @@
 #include "LegacyD3D12Renderer.h"
 #include "LegacyD3D11Renderer.h"
 #include "ModernVulkan.h"
+#if defined(_WIN32)
 #include <d3d11.h>
+#endif
 #include <cfloat>
 #include "TextureDescriptorSlots.h"
 #include "PersistentRasterGeometry.h"
@@ -37,6 +39,7 @@
 #include <limits>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <tuple>
 #include <vector>
@@ -3505,7 +3508,9 @@ bool prepareDepthForSampling(ID3D12GraphicsCommandList *list)
 }
 } // namespace hwlegacyd3d12
 
+#if defined(_WIN32)
 #include "LegacyD3D11Renderer.inc"
+#endif
 #include "NativeVulkanRenderer.inc"
 
 extern "C" void hwglForgetImmutableMesh(const void *identity) {

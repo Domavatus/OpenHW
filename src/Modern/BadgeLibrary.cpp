@@ -70,8 +70,13 @@ void archive(const fs::path&path,const std::string&source){std::ifstream f(path,
   importBytes(b,fs::path(name).stem().string()+" / "+source,lower(fs::path(name).extension().string()));
  }
 }
-std::vector<fs::path> steamLibraries(){std::vector<fs::path> result;wchar_t buffer[4096];DWORD bytes=sizeof(buffer);if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Valve\\Steam",L"SteamPath",RRF_RT_REG_SZ,nullptr,buffer,&bytes)==ERROR_SUCCESS)result.emplace_back(buffer);
+std::vector<fs::path> steamLibraries(){std::vector<fs::path> result;
+#ifdef _WIN32
+ wchar_t buffer[4096];DWORD bytes=sizeof(buffer);if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Valve\\Steam",L"SteamPath",RRF_RT_REG_SZ,nullptr,buffer,&bytes)==ERROR_SUCCESS)result.emplace_back(buffer);
  if(result.empty()){const wchar_t*p=_wgetenv(L"ProgramFiles(x86)");if(p)result.push_back(fs::path(p)/"Steam");}
+#else
+ if(const char*home=std::getenv("HOME"))for(const char*steam:{".steam/steam",".local/share/Steam"}){std::error_code ec;auto p=fs::canonical(fs::path(home)/steam,ec);if(!ec)result.push_back(p);}
+#endif
  auto initial=result;for(const auto&steam:initial){auto b=read(steam/"steamapps/libraryfolders.vdf",4*1024*1024);std::string v(b.begin(),b.end());std::regex pattern("\\\"path\\\"\\s*\\\"([^\\\"]+)\\\"");for(auto i=std::sregex_iterator(v.begin(),v.end(),pattern);i!=std::sregex_iterator();++i){auto value=(*i)[1].str();for(size_t p=0;(p=value.find("\\\\",p))!=std::string::npos;)value.replace(p,2,"\\");result.emplace_back(value);}}
  std::sort(result.begin(),result.end());result.erase(std::unique(result.begin(),result.end()),result.end());return result;}
 void scanDirectory(const fs::path&directory,const std::string&source,bool archives){std::error_code ec;if(!fs::is_directory(directory,ec))return;size_t seen=0;fs::recursive_directory_iterator it(directory,fs::directory_options::skip_permission_denied,ec),end;
@@ -88,7 +93,11 @@ extern "C" int hwBadgeCount(void){hwBadgeInit();std::lock_guard lock(guard);retu
 extern "C" void hwBadgeInfo(int i,char*id,size_t cap,char*name,size_t ncap){std::lock_guard lock(guard);if(i<0||size_t(i)>=catalog.size()){copy(id,cap,"");copy(name,ncap,"");return;}copy(id,cap,catalog[i]->id);copy(name,ncap,catalog[i]->label);}
 extern "C" void hwBadgeStatus(char*out,size_t cap){std::lock_guard lock(guard);copy(out,cap,status);}
 extern "C" int hwBadgeImportFile(const char*path,char*out,size_t cap){hwBadgeInit();try{auto p=fs::u8path(path);auto ext=lower(p.extension().string());if(ext!=".png"&&ext!=".dds")return 0;auto id=importBytes(read(p),p.stem().u8string()+" / Custom",ext);copy(out,cap,id);return !id.empty();}catch(const std::exception&){return 0;}}
+#ifndef _WIN32
+extern "C" int hwBadgeCustomImage(void){hwBadgeInit();std::lock_guard lock(guard);status="The file picker is available on Windows only";return 0;}
+#else
 extern "C" int hwBadgeCustomImage(void){wchar_t path[32768]={};OPENFILENAMEW d={};d.lStructSize=sizeof(d);d.lpstrFilter=L"Badge images (PNG / DDS)\0*.png;*.dds\0PNG images\0*.png\0DDS images\0*.dds\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.lpstrTitle=L"Import badge into OpenHW permanent library";d.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_ALLOWMULTISELECT;d.hwndOwner=GetActiveWindow();if(!GetOpenFileNameW(&d))return 0;char id[65];int imported=0;const wchar_t*next=path+wcslen(path)+1;std::vector<fs::path> chosen;if(*next){while(*next){chosen.push_back(fs::path(path)/next);next+=wcslen(next)+1;}}else chosen.push_back(fs::path(path));for(const auto&item:chosen){auto name=item.u8string();if(hwBadgeImportFile(name.c_str(),id,sizeof(id))){++imported;hwBadgeSelect(id,0);}}if(!imported){std::lock_guard lock(guard);status="Cannot import image: use a valid PNG or DDS up to 4096 x 4096 / 16 MiB";return 0;}return 1;}
+#endif
 extern "C" void hwBadgeSelect(const char*id,int persist){hwBadgeInit();std::lock_guard lock(guard);selected=id&&records.count(id)?id:"";if(persist){auto p=root/"selected.txt.pending";{std::ofstream f(p,std::ios::binary);f<<selected;}MoveFileExW(p.c_str(),(root/"selected.txt").c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);}}
 extern "C" void hwBadgeSelected(char*out,size_t cap){hwBadgeInit();std::lock_guard lock(guard);copy(out,cap,selected);}
 extern "C" const unsigned char*hwBadgePixels(const char*id,unsigned*w,unsigned*h){hwBadgeInit();std::lock_guard lock(guard);auto it=records.find(id?id:"");if(it==records.end())return nullptr;auto&r=*it->second;if(r.pixels.empty()&&!decode(read(r.path),r))return nullptr;

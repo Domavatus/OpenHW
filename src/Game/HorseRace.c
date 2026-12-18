@@ -1406,7 +1406,19 @@ void horseRaceRender(void)
         {
             if (SDL_WaitEvent(&e))
             {
+                bool32 quitting = e.type == SDL_QUIT && mainActuallyQuit;
                 HandleEvent(&e);
+#ifdef HW_LINUX
+                /* HandleEvent() has already shut every system down; returning
+                   to the loader would use the freed game state. */
+                if (quitting)
+                {
+                    SDL_Quit();
+                    exit(0);
+                }
+#else
+                (void)quitting;
+#endif
 
                 if (multiPlayerGame)
                 {

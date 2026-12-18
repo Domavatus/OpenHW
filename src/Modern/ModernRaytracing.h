@@ -5,7 +5,7 @@
 #include "ResolvedSceneLighting.h"
 #include "RasterEmissionSource.h"
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(HW_LINUX)
 
 #include <d3d12.h>
 #include <string>

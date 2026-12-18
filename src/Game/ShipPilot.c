@@ -26,8 +26,8 @@
 #include "main.h"
 #include "mainrgn.h"
 #include "mouse.h"
-#include "key.h"
-#include "region.h"
+#include "Key.h"
+#include "Region.h"
 
 typedef struct ShipPilotState {
     Ship *ship;

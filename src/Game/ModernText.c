@@ -1,10 +1,13 @@
 #include "ModernText.h"
 
 #include <SDL2/SDL.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <math.h>
 
 #include "glinc.h"
 #include "prim2d.h"
@@ -75,6 +78,9 @@ static bool32 hwTextHeavyFont(const char *sourceFont)
            strstr(sourceFont, "Arial_b") != NULL;
 }
 
+#ifndef _WIN32
+#include "../Linux/ModernTextRaster.inc"
+#else
 static HFONT hwTextCreateFont(const char *sourceFont, sdword pixelHeight)
 {
     int weight = hwTextHeavyFont(sourceFont) ? FW_SEMIBOLD : FW_NORMAL;
@@ -221,6 +227,7 @@ cleanup:
     free(wide);
     return result;
 }
+#endif
 
 void hwModernTextReset(void)
 {

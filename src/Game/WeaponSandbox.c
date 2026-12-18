@@ -3,6 +3,7 @@
 #include "BTG.h"
 #include "CameraCommand.h"
 #include "CataclysmLinking.h"
+void universeFlagNothingNeeded(void);
 #include "CataclysmShips.h"
 #include "CommandLayer.h"
 #include "CommandWrap.h"

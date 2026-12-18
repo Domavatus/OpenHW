@@ -966,7 +966,7 @@ static void *mouseLoadHDFile(const char *fileName, size_t *fileSize)
     return fileData;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(HW_LINUX)
 typedef struct mouseSystemCursorEntry
 {
     SDL_Cursor *cursor;
@@ -1039,7 +1039,7 @@ static SDL_Cursor *mouseEnsureSystemCursor(mouseCursor cursorType)
 
 static void mouseReleaseSystemCursors(void)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(HW_LINUX)
     sdword index;
     SDL_SetCursor(SDL_GetDefaultCursor());
     SDL_ShowCursor(SDL_DISABLE);
@@ -1053,7 +1053,7 @@ static void mouseReleaseSystemCursors(void)
 
 void mouseRefreshSystemCursor(void)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(HW_LINUX)
     SDL_Cursor *cursor;
     if (!mouseIsVisible || mouseDisabled || mouseClip ||
         mouseCursorType == no_mouse || mouseCursorType == rotate_camera ||
@@ -1323,7 +1323,7 @@ void mouseDraw(void)
         mousehold = special_attack;
         mouseholdexpire = universe.totaltimeelapsed + (real32)MC_MOUSEHOLDTIME;
     }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(HW_LINUX)
     /* Windows owns cursor position/presentation, independently of scene FPS
        and frame generation. Keep gameplay cursor choice and hover bookkeeping. */
     if (!mouseClip)

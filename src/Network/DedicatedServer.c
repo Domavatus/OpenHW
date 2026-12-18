@@ -31,7 +31,17 @@
 #include "GameChat.h"
 #include "SinglePlayer.h"
 #include "mainrgn.h"
+#ifdef _WIN32
 #include <io.h>
+#else
+#include <unistd.h>
+#define _dup dup
+#define _dup2 dup2
+#define _fileno fileno
+#define _fdopen fdopen
+#define _O_BINARY 0
+#define _setmode(descriptor, mode) ((void)0)
+#endif
 #include <fcntl.h>
 #ifdef _WIN32
 #include <windows.h>
