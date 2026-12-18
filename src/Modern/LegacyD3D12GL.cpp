@@ -277,6 +277,7 @@ struct RasterCommand
     float glowMotion[2] = {};
     bool shipHull = false;
     std::shared_ptr<ImmutableRasterGeometry> immutableGeometry;
+    unsigned points = 0;  // GL points this draw represents (point batching)
     float skyConstants[16] = {};
     GLuint skyNorthTexture = 0, skySouthTexture = 0;
     unsigned int backgroundProgram = 0, backgroundFlags = 0;
@@ -864,7 +865,41 @@ void configureDrawCommand(RasterCommand &command,
 }
 
 void recordDraw(GLenum mode, const std::vector<RasterVertex> &vertices,
-                bool verticesArePretransformed = false);
+                bool verticesArePretransformed = false, unsigned points = 0);
+
+/* Opt-in (HW_BATCH_POINTS=1): consecutive point draws with identical state
+   share one draw of up to kPointBatch points. Order and per-vertex colors are
+   kept; any other command, state change or snapshot mark ends the batch. */
+constexpr unsigned kPointBatch = 32;
+bool gBatchPoints = [] { const char *v = std::getenv("HW_BATCH_POINTS"); return v && v[0] == '1'; }();
+
+bool sameDrawState(const RasterDrawState &a, const RasterDrawState &b)
+{
+    static_assert(sizeof(RasterDrawState) == 128, "compare every RasterDrawState field");
+    const auto key = [](const RasterDrawState &s) {
+        return std::tie(s.engineIdleMaterial, s.engineIdleTexture, s.engineBlend, s.emissionGain,
+                        s.engineIdleEmissionGain, s.materialIdentity, s.worldScene, s.texture2D, s.blend,
+                        s.alphaTest, s.depthTest, s.depthWrite, s.cullFace, s.scissor, s.fog, s.blendSrc,
+                        s.blendDst, s.alphaFunc, s.alphaRef, s.depthFunc, s.cullMode, s.polygonMode,
+                        s.texEnvMode, s.texture);
+    };
+    return key(a) == key(b) && !std::memcmp(a.viewport, b.viewport, sizeof a.viewport) &&
+           !std::memcmp(a.scissorBox, b.scissorBox, sizeof a.scissorBox) &&
+           !std::memcmp(a.fogColor, b.fogColor, sizeof a.fogColor);
+}
+
+bool mergesPoints(const RasterCommand &last, const RasterCommand &next)
+{
+    const bool marked = std::find(std::begin(gSnapshots), std::end(gSnapshots), gCommands.size()) != std::end(gSnapshots);
+    return gBatchPoints && last.points && next.points && last.points + next.points <= kPointBatch && !marked &&
+           last.type == RasterCommand::Draw && last.firstVertex + last.vertexCount == next.firstVertex &&
+           !last.indexCount && !next.indexCount && !last.immutableGeometry && !next.immutableGeometry &&
+           !last.glowMotionValid && !next.glowMotionValid && last.topology == next.topology &&
+           last.gpuFixedFunctionEnabled == next.gpuFixedFunctionEnabled &&
+           last.fixedStateIndex == next.fixedStateIndex &&
+           last.effectGuidePerspective == next.effectGuidePerspective && last.engineTrail == next.engineTrail &&
+           sameDrawState(last.state, next.state);
+}
 
 /* glPointSize: the native rasterizers draw every point as one pixel (D3D12
    has no point size). Expand larger points into screen-aligned squares of
@@ -876,8 +911,8 @@ bool recordSizedPoints(const std::vector<RasterVertex> &vertices)
     if (!(size > 1.25f)) return false;
     const float halfX = size / static_cast<float>(std::max(1, g.draw.viewport[2]));
     const float halfY = size / static_cast<float>(std::max(1, g.draw.viewport[3]));
-    std::vector<RasterVertex> quads;
-    quads.reserve(vertices.size() * 6);
+    static std::vector<RasterVertex> quads;  // reused; recordDraw below never re-enters here
+    quads.clear();
     for (const RasterVertex &source : vertices)
     {
         RasterVertex v = source;
@@ -908,23 +943,30 @@ bool recordSizedPoints(const std::vector<RasterVertex> &vertices)
     {
         const bool cull = g.draw.cullFace;
         g.draw.cullFace = false;
-        recordDraw(GL_TRIANGLES, quads, true);
+        recordDraw(GL_TRIANGLES, quads, true, unsigned(quads.size() / 6));
         g.draw.cullFace = cull;
     }
     return true;
 }
 
 void recordDraw(GLenum mode, const std::vector<RasterVertex> &vertices,
-                bool verticesArePretransformed)
+                bool verticesArePretransformed, unsigned points)
 {
     if (vertices.empty()) return;
     if (mode == GL_POINTS && !verticesArePretransformed && recordSizedPoints(vertices)) return;
     if (!gFrameRecording) gDetachedDirty = true;
     RasterCommand command;
     command.type = RasterCommand::Draw;
+    command.points = mode == GL_POINTS ? unsigned(vertices.size()) : points;
     configureDrawCommand(command, verticesArePretransformed);
     appendExpanded(command, mode, vertices);
-    if (command.vertexCount != 0) gCommands.push_back(std::move(command));
+    if (command.vertexCount == 0) return;
+    if (!gCommands.empty() && mergesPoints(gCommands.back(), command))
+    {
+        gCommands.back().vertexCount += command.vertexCount;
+        gCommands.back().points += command.points;
+    }
+    else gCommands.push_back(std::move(command));
 }
 
 bool directIndexedTopology(GLenum mode, RasterCommand &command)

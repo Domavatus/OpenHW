@@ -31,11 +31,15 @@ AddressSanitizer.
 
 `cmake --build out/linux --target vulkan_points_benchmark && out/linux/vulkan_points_benchmark [revision]`
 measures two-pixel `GL_POINTS` on a 64 × 64 grid in a 128 × 128 image: 128, 512,
-2,048 and 4,096 points drawn one per draw, in groups of 32 and in one draw. It needs
+2,048 and 4,096 points drawn one per draw, in groups of 32, in one draw, and one per
+call with the opt-in `HW_BATCH_POINTS=1` batching that merges up to 32 compatible
+points into one draw. It needs
 neither ray tracing, game data nor a display; it renders through
 `VK_EXT_headless_surface` on the device the game would choose
 (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` selects llvmpipe). Every
-variant must first reproduce the reference image byte for byte. The CSV on stdout has a
+variant must first reproduce the reference image byte for byte, and a mixed scene
+(sizes, blending, a translucent quad, matrix changes, overlap and clipping) must render
+identically with batching on and off. The CSV on stdout has a
 `sample` row per measured frame (three runs of 25 after five warm-up frames, variant
 order rotated) with `geometry_ms` (GL calls), `prepare_ms` (work before image
 acquisition), `record_ms` (vertex upload and raster command recording), their sum

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 #if !defined(_WIN32)
@@ -17,8 +18,9 @@ constexpr unsigned kSize = 128, kGrid = 64;
 constexpr unsigned kCounts[] = {128, 512, 2048, 4096};
 constexpr unsigned kRuns = 3, kWarmup = 5, kMeasured = 25;
 
-struct Variant { const char *name; unsigned group; };  // group 0: one draw for all
-constexpr Variant kVariants[] = {{"separate", 1}, {"group32", 32}, {"single", 0}};
+// group 0: one draw for all; batch: one call per point with HW_BATCH_POINTS behavior
+struct Variant { const char *name; unsigned group; bool batch; };
+constexpr Variant kVariants[] = {{"separate", 1, false}, {"group32", 32, false}, {"single", 0, false}, {"batched", 1, true}};
 
 struct Sample { double geometry, prepare, record, frame; unsigned draws; };
 
@@ -39,7 +41,7 @@ std::array<unsigned char, 3> colorOf(unsigned i)
 // Point i sits on the corner shared by the four pixels of grid cell i (row-major).
 float cellCenter(unsigned cell) { return float(2 * cell + 1) / float(kGrid) - 1.0f; }
 
-void recordPoints(unsigned count, unsigned group)
+void beginScene()
 {
     hwglViewport(0, 0, kSize, kSize);
     hwglClearColor(0, 0, 0, 1);
@@ -47,6 +49,11 @@ void recordPoints(unsigned count, unsigned group)
     hwglMatrixMode(GL_PROJECTION); hwglLoadIdentity();
     hwglMatrixMode(GL_MODELVIEW); hwglLoadIdentity();
     for (GLenum cap : {GL_LIGHTING, GL_TEXTURE_2D, GL_BLEND, GL_CULL_FACE, GL_DEPTH_TEST}) hwglDisable(cap);
+}
+
+void recordPoints(unsigned count, unsigned group)
+{
+    beginScene();
     hwglPointSize(2.0f);
     const unsigned step = group ? group : count;
     for (unsigned first = 0; first < count; first += step)
@@ -69,19 +76,111 @@ unsigned drawCommands()
                                   [](const RasterCommand &c) { return c.type == RasterCommand::Draw; }));
 }
 
-Sample frame(unsigned count, unsigned group)
+Sample frame(unsigned count, const Variant &variant)
 {
+    gBatchPoints = variant.batch;
     const auto start = Clock::now();
     hwvulkan::beginFrame(kSize, kSize);
     require(hwvulkan::frameOpen(), "open Vulkan frame");
     const auto geometryStart = Clock::now();
-    recordPoints(count, group);
+    recordPoints(count, variant.group);
     const auto geometryEnd = Clock::now();
     const unsigned draws = drawCommands();
     require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
     const auto timings = hwvulkan::lastFrameTimings();
     return {milliseconds(geometryEnd - geometryStart), timings.prepareMs, timings.recordMs,
             milliseconds(Clock::now() - start), draws};
+}
+
+// One GL call per point, as the game issues them, with every case that must
+// end a batch: size and blend changes, an intervening transparent quad, plus
+// overlapping and partly clipped points.
+void recordMixedPoints(unsigned count)
+{
+    beginScene();
+    for (unsigned i = 0; i < count; ++i)
+    {
+        if (i % 50 == 25)
+        {
+            hwglEnable(GL_BLEND); hwglBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            hwglColor4ub(255, 255, 255, 96);
+            hwglBegin(GL_QUADS);
+            hwglVertex2f(-.5f, -.5f); hwglVertex2f(.5f, -.5f); hwglVertex2f(.5f, .5f); hwglVertex2f(-.5f, .5f);
+            hwglEnd();
+            hwglDisable(GL_BLEND);
+        }
+        const bool additive = i % 40 >= 20 && i % 40 < 25;
+        if (i % 60 == 30) { hwglMatrixMode(GL_MODELVIEW); hwglLoadIdentity(); hwglTranslatef(i % 120 ? 0.f : 1.f / kGrid, 0, 0); }
+        if (additive) { hwglEnable(GL_BLEND); hwglBlendFunc(GL_ONE, GL_ONE); }
+        hwglPointSize(float(1 + (i / 7) % 3));
+        const unsigned cell = i % 9 == 0 && i ? i - 1 : i;  // overlap the previous point
+        const float x = i % 13 == 0 ? 1.0f : cellCenter(cell % kGrid);  // half outside the image
+        const auto c = colorOf(i);
+        hwglColor4ub(c[0], c[1], c[2], 255);
+        hwglBegin(GL_POINTS); hwglVertex2f(x, cellCenter(cell / kGrid % kGrid)); hwglEnd();
+        if (additive) hwglDisable(GL_BLEND);
+    }
+    hwglPointSize(1.0f);
+}
+
+// Renders one frame and returns its RGBA pixels, rows from the top.
+std::vector<unsigned char> capture(const std::function<void()> &record, bool batch, unsigned &draws)
+{
+    gBatchPoints = batch;
+    hwvulkan::testReadback = true;
+    hwvulkan::beginFrame(kSize, kSize);
+    require(hwvulkan::frameOpen(), "open Vulkan frame");
+    record();
+    draws = drawCommands();
+    auto &slot = hwvulkan::frames[hwvulkan::frameIndex];
+    require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
+    hwvulkan::testReadback = false;
+    gBatchPoints = false;
+    const auto *data = static_cast<const unsigned char *>(slot.readback.mapped);
+    const bool bgra = hwvulkan::format == VK_FORMAT_B8G8R8A8_UNORM;
+    std::vector<unsigned char> rgba(kSize * kSize * 4);
+    for (unsigned p = 0; p < kSize * kSize; ++p)
+    {
+        rgba[p * 4] = data[p * 4 + (bgra ? 2 : 0)];
+        rgba[p * 4 + 1] = data[p * 4 + 1];
+        rgba[p * 4 + 2] = data[p * 4 + (bgra ? 0 : 2)];
+        rgba[p * 4 + 3] = data[p * 4 + 3];
+    }
+    return rgba;
+}
+
+// Batching must not change a single byte, and must reduce draws when it can.
+void verifyBatching()
+{
+    unsigned draws = 0;
+    for (bool mark : {false, true})
+    {
+        capture([mark] {
+            beginScene();
+            hwglPointSize(2.0f);
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                if (i && mark) hwglMarkSnapshot(HW_LEGACY_RASTER_WORLD);
+                hwglBegin(GL_POINTS); hwglVertex2f(cellCenter(i), cellCenter(0)); hwglEnd();
+            }
+            hwglPointSize(1.0f);
+        }, true, draws);
+        require(draws == (mark ? 2u : 1u), "only a snapshot mark may end this point batch");
+    }
+    capture([] { recordPoints(4096, 1); }, true, draws);
+    require(draws == 4096 / kPointBatch, "4,096 compatible points must take 128 draws");
+    for (unsigned count : {0u, 1u, 31u, 32u, 33u, 4096u})
+    {
+        const auto mixed = [count] { recordMixedPoints(count); };
+        unsigned plainDraws = 0, batchedDraws = 0;
+        const auto plain = capture(mixed, false, plainDraws), batched = capture(mixed, true, batchedDraws);
+        require(plain == batched, "batched mixed points differ for " + std::to_string(count) + " points");
+        require(count < 2 || batchedDraws < plainDraws, "batching must merge compatible points");
+        require(count == 0 || std::any_of(plain.begin(), plain.end(), [](unsigned char v) { return v && v != 255; }),
+                "mixed points must be visible");
+        if (count == 4096) require(batchedDraws > 4096 / kPointBatch, "mixed state must split batches");
+        std::printf("# mixed %u points: %u draws plain, %u batched, images identical\n", count, plainDraws, batchedDraws);
+    }
 }
 
 // Expected image, rows from the top as the readback stores them.
@@ -104,22 +203,17 @@ std::vector<unsigned char> reference(unsigned count)
 
 void verify(unsigned count, const Variant &variant)
 {
-    hwvulkan::testReadback = true;
-    frame(count, variant.group);
-    hwvulkan::testReadback = false;
-    const auto &slot = hwvulkan::frames[(hwvulkan::frameIndex + 2) % 3];
-    const auto *data = static_cast<const unsigned char *>(slot.readback.mapped);
-    const bool bgra = hwvulkan::format == VK_FORMAT_B8G8R8A8_UNORM;
+    unsigned draws = 0;
+    const auto image = capture([&] { recordPoints(count, variant.group); }, variant.batch, draws);
+    if (variant.batch) require(draws == (count + 31) / 32, "batched points must use one draw per 32 points");
     const auto expected = reference(count);
     unsigned lit = 0;
     for (unsigned p = 0; p < kSize * kSize; ++p)
     {
-        const unsigned char rgba[] = {data[p * 4 + (bgra ? 2 : 0)], data[p * 4 + 1], data[p * 4 + (bgra ? 0 : 2)],
-                                      data[p * 4 + 3]};
-        require(std::equal(rgba, rgba + 4, expected.begin() + p * 4),
+        require(std::equal(&image[p * 4], &image[p * 4] + 4, &expected[p * 4]),
                 std::string(variant.name) + " pixel mismatch at " + std::to_string(p % kSize) + "," +
                     std::to_string(p / kSize) + " for " + std::to_string(count) + " points");
-        lit += rgba[0] || rgba[1] || rgba[2];
+        lit += image[p * 4] || image[p * 4 + 1] || image[p * 4 + 2];
     }
     require(lit == count * 4, "each point must cover exactly four pixels");
 }
@@ -159,6 +253,7 @@ int main(int argc, char **argv) try
     for (unsigned count : kCounts)
         for (const auto &variant : kVariants) verify(count, variant);
     std::printf("# images: all variants match the reference exactly\n");
+    verifyBatching();
 
     std::printf("row,revision,build,scene,variant,points,draws,run,iteration,geometry_ms,prepare_ms,record_ms,cpu_ms,frame_ms\n");
     for (unsigned count : kCounts)
@@ -169,7 +264,7 @@ int main(int argc, char **argv) try
                 for (unsigned k = 0; k < std::size(kVariants); ++k)
                 {
                     const unsigned v = (k + iteration) % std::size(kVariants);  // rotate the order
-                    const Sample s = frame(count, kVariants[v].group);
+                    const Sample s = frame(count, kVariants[v]);
                     if (iteration < kWarmup) continue;
                     const double sum = s.geometry + s.prepare + s.record;
                     cpu[v].push_back(sum);
