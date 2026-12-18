@@ -27,6 +27,7 @@
 #include "render.h"
 #include "SaveGame.h"
 #include "Select.h"
+#include "Sensors.h"
 #include "SinglePlayer.h"
 #include "SoundEvent.h"
 #include "SpeechEvent.h"
@@ -244,6 +245,11 @@ featom tutBackAtom =
 
 
 #define TUT_NUM_IMAGES 33
+
+//width of a manager button on the original 640x480 taskbar
+#define TUT_TaskbarButtonWidth 80
+
+extern regionhandle tbFindRegion(char *name);    //TaskBar.c
 
 #define TUT_NEXT_ON     0
 #define TUT_NEXT_OFF    1
@@ -707,9 +713,28 @@ void tutSetPointerTargetXYBottomRight(char *name, sdword x, sdword y)
     tutSetPointerTargetXY(name, MAIN_WindowWidth+x-640, MAIN_WindowHeight+y-480);
 }
 
+//sets the tutorial pointer to a manager button on the taskbar.  The scripts use
+//the button columns of the original 640x480 taskbar; the buttons have moved since,
+//so aim at wherever the button that owned that column is now.
 void tutSetPointerTargetXYTaskbar(char *name, sdword x, sdword y)
 {
-    tutSetPointerTargetXY(name, feResRepositionCentredX(x), MAIN_WindowHeight+y-480);
+    static char *buttonName[] =
+    {
+        "TB_SensorsManager", "CSM_Build", "CSM_Research", "CSM_Launch"
+    };
+    sdword column = x / TUT_TaskbarButtonWidth;
+    sdword targetX = feResRepositionCentredX(x);
+    regionhandle button;
+
+    if (x >= 0 && column < (sdword)(sizeof(buttonName) / sizeof(buttonName[0])))
+    {
+        button = tbFindRegion(buttonName[column]);
+        if (button != NULL)
+        {
+            targetX = (button->rect.x0 + button->rect.x1) / 2;
+        }
+    }
+    tutSetPointerTargetXY(name, targetX, MAIN_WindowHeight+y-480);
 }
 
 void tutSetPointerTargetXYFE(char *name, sdword x, sdword y)
@@ -861,6 +886,10 @@ void tutSetTextDisplayBox(sdword x, sdword y, sdword width, sdword height, bool3
     {
         x = (long)( ((real32)x / 640.0f) * (real32)MAIN_WindowWidth );
         y = (long)( ((real32)y / 480.0f) * (real32)MAIN_WindowHeight );
+    }
+    else if (smSensorsActive)
+    {   /* Sensors fills the window: keep the text in its corner, off the map */
+        x += MAIN_WindowWidth - 640;
     }
     else
     {

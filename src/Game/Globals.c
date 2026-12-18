@@ -155,7 +155,7 @@ void globalsResetFunc(bool32 firstTime)
     universePause = FALSE;
 
     LockMutex(gMessageMutex);
-    while (i < MAX_MESSAGES)
+    while (i <= MAX_MESSAGES)
     {
         gMessage[i].MessageExpire = (real32)0;
         gMessage[i].message[0]    = '\0';

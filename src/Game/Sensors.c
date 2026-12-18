@@ -3324,6 +3324,13 @@ void smCullAndFocusSelecting(void)
     selRectNone();
 }
 
+/* The tutorial teaches, and its script waits for, the original Sensors Manager
+   where focusing on a ship by clicking it leaves the manager. */
+static bool32 smTutorialFocusCloses(void)
+{
+    return tutorial == TUTORIAL_ONLY && tutEnable.bSensorsClose;
+}
+
 /*-----------------------------------------------------------------------------
     Name        : smViewportProcess
     Description : process messages for the main viewport of the sensors manager.
@@ -3636,6 +3643,15 @@ udword smViewportProcess(regionhandle region, sdword ID, udword event, udword da
                                 tutGameMessage("Game_ClickFocus");
                             }
                         }
+                        else if (smTutorialFocusCloses() && clickedOn->objtype == OBJ_ShipType &&
+                                 ((Ship *)clickedOn)->playerowner == universe.curPlayerPtr)
+                        {
+                            selSelecting.TargetPtr[0] = (SpaceObjRotImpTarg *)clickedOn;
+                            selSelecting.numTargets = 1;
+                            MakeShipMastersIncludeSlaves((SelectCommand *)&selSelecting);
+                            smCullAndFocusSelecting();
+                            smSensorsClose(SM_Close, NULL);
+                        }
                         else
                         {
                             mrObjectClick(clickedOn);
@@ -3772,7 +3788,7 @@ udword smViewportProcess(regionhandle region, sdword ID, udword event, udword da
                         smCullAndFocusSelecting();
                         /* F is the explicit focus-and-return command. Alt
                            clicks and bandboxes continue to recenter the map. */
-                        if (commandID == FKEY)
+                        if (commandID == FKEY || smTutorialFocusCloses())
                             smSensorsClose(SM_Close, NULL);
                     }
                     break;

@@ -96,7 +96,7 @@ static void muiPilotDraw(regionhandle region)
     real32 value;
     const char *state;
     region->rect=muiRect(0,0,0,0);
-    if(!gameIsRunning || nisIsRunning || smSensorsActive) return;
+    if(!gameIsRunning || nisIsRunning || smSensorsActive || muiFullScreenManagerOpen()) return;
     ship=shipPilotShip();
     if(!ship && !shipPilotCanEnter()) {
         return;

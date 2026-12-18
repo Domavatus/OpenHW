@@ -4885,7 +4885,7 @@ void mrCommandMessageDraw(void)
            (gMessage[0].message[0] != '\0'))
     {
         // shift up remaining messages to fill in void left by expired message
-        while (gMessage[i+1].message[0] != '\0')
+        while (i < MAX_MESSAGES && gMessage[i+1].message[0] != '\0')
         {
             strcpy(gMessage[i].message, gMessage[i+1].message);
             gMessage[i].MessageExpire = gMessage[i+1].MessageExpire;

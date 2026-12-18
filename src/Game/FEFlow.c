@@ -683,6 +683,46 @@ udword feButtonProcess(regionhandle region, smemsize ID, udword event, udword da
 }
 
 /*-----------------------------------------------------------------------------
+    Name        : feStaticTextWiden
+    Description : The authored text boxes fit the original bitmap fonts tightly.
+                  Let a caption that is a little too wide use the empty space
+                  beside its box, up to half the box width and never into
+                  another region on the same row.
+    Inputs      : region - static text region, justification - FAM_Just*,
+                  needed - width of the whole caption
+    Outputs     : left, right - horizontal extent the caption may use
+    Return      : void
+----------------------------------------------------------------------------*/
+static void feStaticTextWiden(regionhandle region, udword justification, sdword needed,
+                              sdword *left, sdword *right)
+{
+    regionhandle other;
+    sdword x0 = region->rect.x0, x1 = region->rect.x1;
+    sdword extra = needed - (x1 - x0);
+    sdword gap = 2;
+
+    if (region->parent == NULL || extra > (x1 - x0) / 2) return;
+    if (justification == FAM_JustLeft) x1 += extra;
+    else if (justification == FAM_JustRight) x0 -= extra;
+    else
+    {
+        x0 -= (extra + 1) / 2;
+        x1 += (extra + 1) / 2;
+    }
+    for (other = region->parent->child; other != NULL; other = other->next)
+    {
+        if (other == region || other->rect.y1 <= region->rect.y0 || other->rect.y0 >= region->rect.y1)
+        {
+            continue;
+        }
+        if (other->rect.x0 >= region->rect.x1 && other->rect.x0 - gap < x1) x1 = other->rect.x0 - gap;
+        if (other->rect.x1 <= region->rect.x0 && other->rect.x1 + gap > x0) x0 = other->rect.x1 + gap;
+    }
+    *left = min(x0, region->rect.x0);
+    *right = max(x1, region->rect.x1);
+}
+
+/*-----------------------------------------------------------------------------
     Name        : feStaticTextDraw
     Description : Draw a static text region
     Inputs      : region - handle of region who's text is to be drawn
@@ -699,6 +739,7 @@ void feStaticTextDraw(regionhandle region)
     sdword available;
     sdword textHeight;
     sdword y;
+    sdword left = region->rect.x0, right = region->rect.x1;
     size_t length;
     bool32 clipped = FALSE;
 
@@ -714,6 +755,11 @@ void feStaticTextDraw(regionhandle region)
     if (available < 1) available = 1;
     strncpy(fitted, source != NULL ? source : "", sizeof(fitted) - 1);
     fitted[sizeof(fitted) - 1] = 0;
+    if (fontWidth(fitted) > available)
+    {
+        feStaticTextWiden(region, atom->flags & FAM_Justification, fontWidth(fitted), &left, &right);
+        available = right - left;
+    }
     length = strlen(fitted);
     while (length > 0 && fontWidth(fitted) > available)
     {
@@ -733,13 +779,13 @@ void feStaticTextDraw(regionhandle region)
     switch (atom->flags & FAM_Justification)
     {
         case FAM_JustLeft:
-            x = region->rect.x0;
+            x = left;
             break;
         case FAM_JustRight:
-            x = region->rect.x1 - width;
+            x = right - width;
             break;
         case FAM_JustCentre:
-            x = region->rect.x0 + (available - width) / 2;
+            x = left + (available - width) / 2;
             break;
 #if FEF_ERROR_CHECKING
         default:

@@ -44,7 +44,7 @@ void clCommandMessage(char CommandMessage[MAX_MESSAGE_LENGTH])
     }
 
     gMessage[i].MessageExpire = universe.totaltimeelapsed + TW_MESSAGE_DELAY_TIME;
-    strcpy(gMessage[i].message, CommandMessage);
+    snprintf(gMessage[i].message, sizeof(gMessage[i].message), "%s", CommandMessage);
 
     UnLockMutex(gMessageMutex);
 }

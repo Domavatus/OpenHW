@@ -114,7 +114,7 @@ static void muiShipPaintDrawButton(regionhandle region)
 {
     rectangle r=muiShipPaintButton();
     region->rect=muiRect(0,0,0,0);
-    if(!gameIsRunning || nisIsRunning || smSensorsActive || shipPilotShip() || !muiShipPaintSelection())return;
+    if(!gameIsRunning || nisIsRunning || smSensorsActive || muiFullScreenManagerOpen() || shipPilotShip() || !muiShipPaintSelection())return;
     region->rect=r;muiEnsureFonts();
     muiFill(&r,colRGB(44,39,20));primRectOutline2(&r,2,muiSignal);muiTextCentered(&r,muiPaper,"COLORS",muiCompactFont);
 }

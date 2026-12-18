@@ -127,7 +127,7 @@ udword tutProcessBackButton(struct tagRegion *reg, smemsize ID, udword event, ud
         if((tutPrevVisible) && (tutLastLessonName[0]))
             strcpy(tutCurrLessonName, tutLastLessonName);
 
-        if (fileExists(tutCurrLessonName, 0) && (VerifySaveFile(tutCurrLessonName) == VERIFYSAVEFILE_OK))
+        if (fileExists(tutCurrLessonName, FF_UserSettingsPath) && (VerifySaveFile(tutCurrLessonName) == VERIFYSAVEFILE_OK))
         {
             /* The region walker still uses this button after the callback.
                Defer world teardown until the next outer task dispatch. */

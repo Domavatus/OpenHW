@@ -2478,6 +2478,13 @@ static void muiTextLeftFittedCentered(const rectangle *rect, color c,
     muiText(rect->x0 + horizontalPadding, y, c, buffer, font);
 }
 
+/* Build/Research/Launch replace the whole game view when they are not docked
+   beside it (tutorial).  The floating fleet buttons do not belong on top. */
+static bool32 muiFullScreenManagerOpen(void)
+{
+    return (cmActive || rmGUIActive || lmActive) && !mdManagerDockEnabled();
+}
+
 static fonthandle muiBestFitFont(const char *text, sdword maxWidth,
                                  fonthandle primary, fonthandle compact,
                                  fonthandle tiny)
