@@ -23,6 +23,12 @@ const char *reconstructionName();
 int frameGenerationStatus(int requested);
 const char *frameGenerationReason(int requested);
 unsigned long long presentedFrames();
+// Linux test tools: pass to initialize() to render through VK_EXT_headless_surface.
+inline void *headlessWindow(){static char token;return &token;}
+// CPU time of the last present(): preparation before image acquisition, then
+// upload and raster command recording. Acquire, submit and waits are excluded.
+struct FrameTimings{double prepareMs=0,recordMs=0;};
+FrameTimings lastFrameTimings();
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);

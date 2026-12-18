@@ -516,9 +516,9 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     for(const auto &requirements:nativeSlRequirements)for(unsigned i=0;i<requirements.vkNumInstanceExtensions;++i)appendExtension(extensions,requirements.vkInstanceExtensions[i]);
 #else
     auto *sdlWindow=static_cast<SDL_Window*>(window);unsigned sdlExtensions=0;
-    if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,nullptr))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
-    std::vector<const char*> extensions(sdlExtensions);
-    if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,extensions.data()))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
+    if(window!=headlessWindow()&&!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,nullptr))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
+    std::vector<const char*> extensions={VK_KHR_SURFACE_EXTENSION_NAME,VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+    if(window!=headlessWindow()){extensions.resize(sdlExtensions);if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,extensions.data()))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());}
 #endif
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};application.pApplicationName="OpenHW";application.apiVersion=nativeInstanceVersion;
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};info.pApplicationInfo=&application;
@@ -530,7 +530,8 @@ bool initialize(void *window,unsigned w,unsigned h) try {
 #if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR win32{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};win32.hinstance=GetModuleHandleW(nullptr);win32.hwnd=static_cast<HWND>(window);check(vkCreateWin32SurfaceKHR(instance,&win32,nullptr,&surface),"create Windows surface");
 #else
-    if(!SDL_Vulkan_CreateSurface(sdlWindow,instance,&surface))throw std::runtime_error(std::string("create window surface: ")+SDL_GetError());
+    if(window==headlessWindow()){VkHeadlessSurfaceCreateInfoEXT headless{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};check(vkCreateHeadlessSurfaceEXT(instance,&headless,nullptr,&surface),"create headless surface");}
+    else if(!SDL_Vulkan_CreateSurface(sdlWindow,instance,&surface))throw std::runtime_error(std::string("create window surface: ")+SDL_GetError());
 #endif
     uint32_t count=0;check(vkEnumeratePhysicalDevices(instance,&count,nullptr),"enumerate GPUs");std::vector<VkPhysicalDevice> candidates(count);check(vkEnumeratePhysicalDevices(instance,&count,candidates.data()),"enumerate GPUs");
     int best=-1;for(auto candidate:candidates){VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(candidate,&p);VkPhysicalDeviceFeatures features;vkGetPhysicalDeviceFeatures(candidate,&features);if(p.apiVersion<VK_API_VERSION_1_2||!features.shaderClipDistance||!features.textureCompressionBC)continue;
@@ -652,8 +653,12 @@ bool requestFrameCapture(HWModernFrameCapture callback,void *user) {
     if(format!=VK_FORMAT_B8G8R8A8_UNORM&&format!=VK_FORMAT_R8G8B8A8_UNORM)return false;
     frameCaptureRequests.push_back({callback,user});return true;
 }
+FrameTimings nativeFrameTimings;
+FrameTimings lastFrameTimings(){return nativeFrameTimings;}
+static double elapsedMs(std::chrono::steady_clock::time_point from){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();}
 bool present() try {
     if(!ready||!opened)return false;auto &f=frames[frameIndex];++nativeFrameSerial;
+    const auto prepareStart=std::chrono::steady_clock::now();
     prepareRasterMaterialResidency();
     // Resolve every texture before command recording: uploads submit their own
     // commands and finish before this replay references the resulting images.
@@ -662,9 +667,11 @@ bool present() try {
         const auto material=materialImages(identity);f.retain(material.emission);f.retain(material.normal);f.retain(material.orm);}
     reflectionSky=0;for(const auto&c:gCommands)if(c.type==RasterCommand::MissionSky){reflectionSky=c.state.texture;memcpy(lighting.skyRows,c.skyConstants,sizeof(lighting.skyRows));lighting.skyRows[1][3]=environmentStrength;break;}
     prepareComposite();prepareRays();prepareRasterLighting();prepareBackgrounds(f);prepareNativeEffectGuides();
+    nativeFrameTimings.prepareMs=elapsedMs(prepareStart);
     uint32_t imageIndex=0;auto acquired=nativeAcquireImage(f.acquired,&imageIndex);
     if(acquired==VK_ERROR_OUT_OF_DATE_KHR){recreate=true;hwglEndFrame();opened=false;return true;}
     if(acquired!=VK_SUBOPTIMAL_KHR)check(acquired,"acquire image");else recreate=true;
+    const auto recordStart=std::chrono::steady_clock::now();
     f.vertices.reserve(gFrameVertices.size()*sizeof(RasterVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);f.indices.reserve(gFrameIndices.size()*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     if(!gFrameVertices.empty())memcpy(f.vertices.mapped,gFrameVertices.data(),gFrameVertices.size()*sizeof(RasterVertex));if(!gFrameIndices.empty())memcpy(f.indices.mapped,gFrameIndices.data(),gFrameIndices.size()*4);
     const RasterUniformLayout uniformLayout;
@@ -686,7 +693,7 @@ bool present() try {
         int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};vkCmdSetScissor(f.commands,0,1,&scissor);
         if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);if(c.indexCount){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
     }
-    captureSnapshot(f.commands,pass,gCommands.size());
+    captureSnapshot(f.commands,pass,gCommands.size());nativeFrameTimings.recordMs=elapsedMs(recordStart);
     vkCmdEndRenderPass(f.commands);recordComposite(f.commands,imageIndex);
     const bool captureFrame=testReadback||!frameCaptureRequests.empty();
     if(captureFrame){

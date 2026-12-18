@@ -284,11 +284,14 @@ foreach(_assets UI Missions Planets Cursors Asteroids R1)
 endforeach()
 
 # GPU check of the renderer on synthetic scenes; needs no game data.
-add_executable(vulkan_renderer_smoke EXCLUDE_FROM_ALL
-    "${HW_SOURCE_DIR}/tools/vulkan_renderer_smoke.cpp"
-    "${_modern}/WindowsStartupProgress.cpp"
-    "${HW_LINUX_DIR}/Win32.cpp" "${HW_LINUX_DIR}/Direct3DStubs.cpp"
-    "${directx_headers_SOURCE_DIR}/src/dxguids.cpp")
-target_compile_options(vulkan_renderer_smoke PRIVATE -include windows.h -w)
-target_link_libraries(vulkan_renderer_smoke PRIVATE hw_engine_options)
-add_dependencies(vulkan_renderer_smoke hw_vulkan_shaders)
+# Synthetic renderer checks: the smoke test and the point benchmark.
+foreach(_tool vulkan_renderer_smoke vulkan_points_benchmark)
+    add_executable(${_tool} EXCLUDE_FROM_ALL
+        "${HW_SOURCE_DIR}/tools/${_tool}.cpp"
+        "${_modern}/WindowsStartupProgress.cpp"
+        "${HW_LINUX_DIR}/Win32.cpp" "${HW_LINUX_DIR}/Direct3DStubs.cpp"
+        "${directx_headers_SOURCE_DIR}/src/dxguids.cpp")
+    target_compile_options(${_tool} PRIVATE -include windows.h -w)
+    target_link_libraries(${_tool} PRIVATE hw_engine_options)
+    add_dependencies(${_tool} hw_vulkan_shaders)
+endforeach()

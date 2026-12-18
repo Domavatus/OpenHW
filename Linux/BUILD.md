@@ -29,6 +29,19 @@ checks rendered pixels on synthetic scenes. It needs a device with ray tracing;
 Mesa's software driver (llvmpipe) qualifies. `-DHW_ENABLE_ASAN=ON` builds with
 AddressSanitizer.
 
+`cmake --build out/linux --target vulkan_points_benchmark && out/linux/vulkan_points_benchmark [revision]`
+measures two-pixel `GL_POINTS` on a 64 × 64 grid in a 128 × 128 image: 128, 512,
+2,048 and 4,096 points drawn one per draw, in groups of 32 and in one draw. It needs
+neither ray tracing, game data nor a display; it renders through
+`VK_EXT_headless_surface` on the device the game would choose
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` selects llvmpipe). Every
+variant must first reproduce the reference image byte for byte. The CSV on stdout has a
+`sample` row per measured frame (three runs of 25 after five warm-up frames, variant
+order rotated) with `geometry_ms` (GL calls), `prepare_ms` (work before image
+acquisition), `record_ms` (vertex upload and raster command recording), their sum
+`cpu_ms`, and the end-to-end `frame_ms`; `summary` rows give the median and p95 of
+`cpu_ms`. The exit status is non-zero on any mismatch or missing sample.
+
 ## Not available on Linux
 
 - DLSS, XeSS, FSR and frame generation; anti-aliasing resolves to FXAA
