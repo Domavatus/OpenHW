@@ -87,7 +87,7 @@ Sample frame(unsigned count, const Variant &variant)
     const auto geometryEnd = Clock::now();
     const unsigned draws = drawCommands();
     require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
-    const auto timings = hwvulkan::lastFrameTimings();
+    const auto timings = hwvulkan::lastFrameStats();
     return {milliseconds(geometryEnd - geometryStart), timings.prepareMs, timings.recordMs,
             milliseconds(Clock::now() - start), draws};
 }

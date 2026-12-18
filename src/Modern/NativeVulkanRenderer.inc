@@ -158,12 +158,18 @@ VkFormat textureFormat(DXGI_FORMAT f) {
     case DXGI_FORMAT_BC7_UNORM_SRGB:return VK_FORMAT_BC7_SRGB_BLOCK;
     default:throw std::runtime_error("Unsupported Vulkan texture format");}
 }
+FrameStats nativeFrameStats,nativeLastFrameStats;
+// HW_VULKAN_STATS=1 enables the [VulkanFrame] report and GPU timestamps; without it
+// no query pools exist and no timestamps are written. CPU counters are always kept.
+const bool nativeStatsEnabled=[]{const char*v=std::getenv("HW_VULKAN_STATS");return v&&v[0]=='1';}();
+VkResult idleDevice(){++nativeFrameStats.idleWaits;return vkDeviceWaitIdle(device);}
+VkResult idleQueue(){++nativeFrameStats.idleWaits;return vkQueueWaitIdle(queue);}
 ImagePtr uploadImage(unsigned w,unsigned h,VkFormat fmt,const std::vector<CompressedMip>&mips) {
     if(!w||!h||mips.empty())return {};
     auto result=createImage(w,h,unsigned(mips.size()),fmt,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
     Buffer staging;size_t bytes=0;std::vector<VkBufferImageCopy> regions;
     for(unsigned i=0;i<mips.size();++i){bytes=(bytes+15)&~size_t(15);VkBufferImageCopy copy{};copy.bufferOffset=bytes;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};copy.imageExtent={mips[i].width,mips[i].height,1};regions.push_back(copy);bytes+=mips[i].bytes.size();}
-    staging.reserve(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    staging.reserve(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=bytes;
     for(unsigned i=0;i<mips.size();++i)memcpy(static_cast<char*>(staging.mapped)+regions[i].bufferOffset,mips[i].bytes.data(),mips[i].bytes.size());
     VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=uploadPool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;
     VkCommandBuffer commands{};check(vkAllocateCommandBuffers(device,&allocate,&commands),"allocate upload commands");
@@ -174,7 +180,7 @@ ImagePtr uploadImage(unsigned w,unsigned h,VkFormat fmt,const std::vector<Compre
     barrier(commands,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,result->levels);
     check(vkEndCommandBuffer(commands),"end upload");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&commands;
-    check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit upload");check(vkQueueWaitIdle(queue),"wait upload");
+    check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit upload");check(idleQueue(),"wait upload");
     vkFreeCommandBuffers(device,uploadPool,1,&commands);return result;
 }
 ImagePtr rgba(unsigned w,unsigned h,const unsigned *pixels,bool generateMips=true) {
@@ -248,7 +254,10 @@ ImagePtr texture(GLuint name) {
     else result=rgba(source.width,source.height,reinterpret_cast<const unsigned*>(source.pixels.data()),source.generateMips||hwmodern::textureUsesMips(source.minFilter));
     source.dirty=false;return result?result:white;
 }
+constexpr unsigned kGpuMarks=kGpuPasses+1;
+void markGpu(unsigned mark);  // timestamp after the work recorded so far in this frame
 struct Frame {
+    VkQueryPool timestamps{};bool timed=false;
     VkCommandPool pool{};VkCommandBuffer commands{};VkFence fence{};VkSemaphore acquired{};VkDescriptorPool descriptors{};
     Buffer vertices,indices,constants,readback,backgroundVertices,backgroundConstants;
     std::vector<ImagePtr> imageReferences;
@@ -331,7 +340,7 @@ VkPipeline pipeline(const RasterCommand &command,bool sky,bool shadow=false,unsi
 
 bool releaseUnusedGpuImages() {
     if(!device)return false;
-    const auto before=nativeImageBytes;check(vkDeviceWaitIdle(device),"retire unused native images");
+    const auto before=nativeImageBytes;check(idleDevice(),"retire unused native images");
     for(unsigned i=0;i<3;++i)if(i!=frameIndex){frames[i].imageReferences.clear();frames[i].retainedImages.clear();}
     for(auto &entry:materials)if(entry.second.backing&&!nativeLiveMaterials.count(entry.second.backing.get()))entry.second.backing->evict();
     for(auto it=textures.begin();it!=textures.end();)if(!nativeLiveTextures.count(it->first))it=textures.erase(it);else ++it;
@@ -371,7 +380,7 @@ void destroySwapchain() {
 }
 bool createSwapchain(unsigned w,unsigned h) {
     if(!w||!h)return false;
-    check(vkDeviceWaitIdle(device),"retire swapchain");destroySwapchain();
+    check(idleDevice(),"retire swapchain");destroySwapchain();
     VkSurfaceCapabilitiesKHR capabilities;check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical,surface,&capabilities),"surface capabilities");
     extent=capabilities.currentExtent;
     if(extent.width==UINT32_MAX)extent={std::clamp(w,capabilities.minImageExtent.width,capabilities.maxImageExtent.width),std::clamp(h,capabilities.minImageExtent.height,capabilities.maxImageExtent.height)};
@@ -492,7 +501,7 @@ void shutdown() {
     ready=false;opened=false;if(!device){shutdownVendorRuntimes();if(instance){if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);vkDestroyInstance(instance,nullptr);}instance={};surface={};debugMessenger={};return;}
     vkDeviceWaitIdle(device);shutdownRays();textures.clear();materials.clear();aliases.clear();sharedMaterialImages.clear();white.reset();destroySwapchain();releaseNativeReconstruction();shutdownComposite();shutdownRasterLighting();
     shutdownBackgrounds();shutdownNativeEffectGuides();shutdownVendorRuntimes();
-    for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
+    for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.timestamps)vkDestroyQueryPool(device,f.timestamps,nullptr);f.timestamps={};f.timed=false;f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
     for(auto module:{vertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
     for(auto &sample:rasterSamplers){if(sample)vkDestroySampler(device,sample,nullptr);sample={};}
     if(sampler)vkDestroySampler(device,sampler,nullptr);if(comparisonSampler)vkDestroySampler(device,comparisonSampler,nullptr);sampler=comparisonSampler={};
@@ -515,10 +524,12 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     initializeNativeXess(extensions);
     for(const auto &requirements:nativeSlRequirements)for(unsigned i=0;i<requirements.vkNumInstanceExtensions;++i)appendExtension(extensions,requirements.vkInstanceExtensions[i]);
 #else
+    // HW_VULKAN_HEADLESS=1 (profiling): render on the GPU the game would pick, show nothing.
+    const char*headlessEnv=std::getenv("HW_VULKAN_HEADLESS");const bool headless=window==headlessWindow()||(headlessEnv&&headlessEnv[0]=='1');
     auto *sdlWindow=static_cast<SDL_Window*>(window);unsigned sdlExtensions=0;
-    if(window!=headlessWindow()&&!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,nullptr))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
+    if(!headless&&!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,nullptr))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());
     std::vector<const char*> extensions={VK_KHR_SURFACE_EXTENSION_NAME,VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
-    if(window!=headlessWindow()){extensions.resize(sdlExtensions);if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,extensions.data()))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());}
+    if(!headless){extensions.resize(sdlExtensions);if(!SDL_Vulkan_GetInstanceExtensions(sdlWindow,&sdlExtensions,extensions.data()))throw std::runtime_error(std::string("SDL Vulkan extensions: ")+SDL_GetError());}
 #endif
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};application.pApplicationName="OpenHW";application.apiVersion=nativeInstanceVersion;
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};info.pApplicationInfo=&application;
@@ -530,7 +541,7 @@ bool initialize(void *window,unsigned w,unsigned h) try {
 #if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR win32{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};win32.hinstance=GetModuleHandleW(nullptr);win32.hwnd=static_cast<HWND>(window);check(vkCreateWin32SurfaceKHR(instance,&win32,nullptr,&surface),"create Windows surface");
 #else
-    if(window==headlessWindow()){VkHeadlessSurfaceCreateInfoEXT headless{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};check(vkCreateHeadlessSurfaceEXT(instance,&headless,nullptr,&surface),"create headless surface");}
+    if(headless){VkHeadlessSurfaceCreateInfoEXT headless{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};check(vkCreateHeadlessSurfaceEXT(instance,&headless,nullptr,&surface),"create headless surface");}
     else if(!SDL_Vulkan_CreateSurface(sdlWindow,instance,&surface))throw std::runtime_error(std::string("create window surface: ")+SDL_GetError());
 #endif
     uint32_t count=0;check(vkEnumeratePhysicalDevices(instance,&count,nullptr),"enumerate GPUs");std::vector<VkPhysicalDevice> candidates(count);check(vkEnumeratePhysicalDevices(instance,&count,candidates.data()),"enumerate GPUs");
@@ -603,7 +614,8 @@ bool initialize(void *window,unsigned w,unsigned h) try {
         if(filter>=8&&filter<12){state.minFilter=state.magFilter=VK_FILTER_LINEAR;state.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;state.anisotropyEnable=availableFeatures.samplerAnisotropy;state.maxAnisotropy=std::min(float(2u<<(filter-8)),properties.limits.maxSamplerAnisotropy);}
         check(vkCreateSampler(device,&state,nullptr,&rasterSamplers[index]),"native texture sampler");
     }
-    for(auto &f:frames){check(vkCreateCommandPool(device,&pool,nullptr,&f.pool),"frame command pool");VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=f.pool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&allocate,&f.commands),"frame commands");VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fence.flags=VK_FENCE_CREATE_SIGNALED_BIT;check(vkCreateFence(device,&fence,nullptr,&f.fence),"frame fence");VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&semaphore,nullptr,&f.acquired),"acquire semaphore");
+    for(auto &f:frames){check(vkCreateCommandPool(device,&pool,nullptr,&f.pool),"frame command pool");
+        if(nativeStatsEnabled&&properties.limits.timestampComputeAndGraphics){VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};query.queryType=VK_QUERY_TYPE_TIMESTAMP;query.queryCount=kGpuMarks;check(vkCreateQueryPool(device,&query,nullptr,&f.timestamps),"frame timestamps");}VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=f.pool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&allocate,&f.commands),"frame commands");VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fence.flags=VK_FENCE_CREATE_SIGNALED_BIT;check(vkCreateFence(device,&fence,nullptr,&f.fence),"frame fence");VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&semaphore,nullptr,&f.acquired),"acquire semaphore");
         VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,65536},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,163840},{VK_DESCRIPTOR_TYPE_SAMPLER,32768},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,32768},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,4096},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,65536},{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,8}};VkDescriptorPoolCreateInfo descriptors{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};descriptors.maxSets=16384;descriptors.poolSizeCount=raySupported?7:6;descriptors.pPoolSizes=sizes;check(vkCreateDescriptorPool(device,&descriptors,nullptr,&f.descriptors),"frame descriptors");}
     vertexShader=shader(shaders::FullVS,sizeof(shaders::FullVS));pixelShader=shader(shaders::FullPS,sizeof(shaders::FullPS));litPixelShader=shader(shaders::LitPS,sizeof(shaders::LitPS));shadowVertexShader=shader(shaders::FullShadowVS,sizeof(shaders::FullShadowVS));shadowPixelShader=shader(shaders::FullShadowPS,sizeof(shaders::FullShadowPS));effectPixelShader=shader(shaders::EffectPS,sizeof(shaders::EffectPS));litEffectPixelShader=shader(shaders::LitEffectPS,sizeof(shaders::LitEffectPS));glowPixelShader=shader(shaders::GlowPS,sizeof(shaders::GlowPS));skyVS=shader(shaders::SkyVS,sizeof(shaders::SkyVS));skyPS=shader(shaders::SkyPS,sizeof(shaders::SkyPS));
     const unsigned pixel=~0u;white=rgba(1,1,&pixel);if(!createSwapchain(w,h))throw std::runtime_error("Vulkan surface is minimized");
@@ -631,13 +643,21 @@ void registerMaterial(const void *id,const char *key,unsigned w,unsigned h,const
     const auto released=materialBackingOf(id);materials[id]=m;if(key&&*key)aliases[key]=m;dropUnusedAliases(released);
 }
 bool aliasMaterial(const void*id,const char*key){if(!id||!key)return false;auto found=aliases.find(key);if(found==aliases.end())return false;const auto released=materialBackingOf(id);materials[id]=found->second;dropUnusedAliases(released);return true;}
-void unregisterMaterial(const void*id){if(!device)return;vkDeviceWaitIdle(device);const auto released=materialBackingOf(id);materials.erase(id);dropUnusedAliases(released);}
+void unregisterMaterial(const void*id){if(!device)return;idleDevice();const auto released=materialBackingOf(id);materials.erase(id);dropUnusedAliases(released);}
+namespace {
+void markGpu(unsigned mark){auto &f=frames[frameIndex];if(f.timestamps)vkCmdWriteTimestamp(f.commands,mark?VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,f.timestamps,mark);}
+void readGpuTimes(Frame &f) {
+    uint64_t marks[kGpuMarks];if(!f.timed)return;f.timed=false;
+    if(vkGetQueryPoolResults(device,f.timestamps,0,kGpuMarks,sizeof marks,marks,sizeof marks[0],VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS)return;
+    for(unsigned i=0;i+1<kGpuMarks;++i)nativeFrameStats.gpuMs[i]=double(marks[i+1]-marks[i])*properties.limits.timestampPeriod/1e6;
+}
+} // namespace
 void beginFrame(unsigned w,unsigned h) {
     nativeRayFrameSubmitted=false;
     nativePendingReconstruction=false;
     if(!ready||opened||!w||!h)return;
     try{if(recreate||w!=extent.width||h!=extent.height)if(!createSwapchain(w,h))return;
-        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");f.imageReferences.clear();f.retainedImages.clear();
+        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");readGpuTimes(f);f.imageReferences.clear();f.retainedImages.clear();
         for(auto it=textures.begin();it!=textures.end();)if(!gTextures.count(it->first))it=textures.erase(it);else ++it;
         check(vkResetCommandPool(device,f.pool,0),"reset frame commands");check(vkResetDescriptorPool(device,f.descriptors,0),"reset descriptors");f.rasterDescriptors.clear();
         rayScene=nullptr;compositeScene=nullptr;rasterLightsConfigured=false;
@@ -653,9 +673,21 @@ bool requestFrameCapture(HWModernFrameCapture callback,void *user) {
     if(format!=VK_FORMAT_B8G8R8A8_UNORM&&format!=VK_FORMAT_R8G8B8A8_UNORM)return false;
     frameCaptureRequests.push_back({callback,user});return true;
 }
-FrameTimings nativeFrameTimings;
-FrameTimings lastFrameTimings(){return nativeFrameTimings;}
 static double elapsedMs(std::chrono::steady_clock::time_point from){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();}
+FrameStats lastFrameStats(){return nativeLastFrameStats;}
+// With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
+void reportFrameStats() {
+    static FrameStats sum;static double recordMax=0,gpuMax=0;static unsigned frames=0;static auto since=std::chrono::steady_clock::now();if(!nativeStatsEnabled)return;
+    const auto &s=nativeLastFrameStats;sum.prepareMs+=s.prepareMs;sum.recordMs+=s.recordMs;recordMax=std::max(recordMax,s.recordMs);
+    double gpu=0;for(unsigned i=0;i<kGpuPasses;++i){sum.gpuMs[i]+=s.gpuMs[i];gpu+=s.gpuMs[i];}gpuMax=std::max(gpuMax,gpu);
+    sum.draws+=s.draws;sum.redundantPipelineBinds+=s.redundantPipelineBinds;sum.vertexBufferBinds+=s.vertexBufferBinds;
+    sum.streamedBytes+=s.streamedBytes;sum.imageUploads+=s.imageUploads;sum.imageUploadBytes+=s.imageUploadBytes;sum.idleWaits+=s.idleWaits;
+    if(++frames<120)return;const double n=frames,seconds=elapsedMs(since)/1000;since=std::chrono::steady_clock::now();
+    std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
+        frames,seconds,sum.draws/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.idleWaits,gpuMax);
+    for(unsigned i=0;i<kGpuPasses;++i)std::fprintf(stderr," %s=%.2f",gpuPassNames[i],sum.gpuMs[i]/n);std::fputc('\n',stderr);
+    sum={};recordMax=gpuMax=0;frames=0;
+}
 bool present() try {
     if(!ready||!opened)return false;auto &f=frames[frameIndex];++nativeFrameSerial;
     const auto prepareStart=std::chrono::steady_clock::now();
@@ -667,7 +699,7 @@ bool present() try {
         const auto material=materialImages(identity);f.retain(material.emission);f.retain(material.normal);f.retain(material.orm);}
     reflectionSky=0;for(const auto&c:gCommands)if(c.type==RasterCommand::MissionSky){reflectionSky=c.state.texture;memcpy(lighting.skyRows,c.skyConstants,sizeof(lighting.skyRows));lighting.skyRows[1][3]=environmentStrength;break;}
     prepareComposite();prepareRays();prepareRasterLighting();prepareBackgrounds(f);prepareNativeEffectGuides();
-    nativeFrameTimings.prepareMs=elapsedMs(prepareStart);
+    nativeFrameStats.prepareMs=elapsedMs(prepareStart);
     uint32_t imageIndex=0;auto acquired=nativeAcquireImage(f.acquired,&imageIndex);
     if(acquired==VK_ERROR_OUT_OF_DATE_KHR){recreate=true;hwglEndFrame();opened=false;return true;}
     if(acquired!=VK_SUBOPTIMAL_KHR)check(acquired,"acquire image");else recreate=true;
@@ -677,8 +709,10 @@ bool present() try {
     const RasterUniformLayout uniformLayout;
     f.constants.reserve(std::max<size_t>(1,gCommands.size()+hwlegacyd3d12::missionShadowBatches.size())*uniformLayout.stride,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(f.commands,&begin),"begin frame commands");
-    recordRays(f.commands);recordRasterShadows(f.commands,f);
-    VkRenderPassBeginInfo pass{};beginRaster(f.commands,pass);
+    if(f.timestamps){vkCmdResetQueryPool(f.commands,f.timestamps,0,kGpuMarks);f.timed=true;}
+    markGpu(0);recordRays(f.commands);markGpu(1);recordRasterShadows(f.commands,f);markGpu(2);
+    VkRenderPassBeginInfo pass{};beginRaster(f.commands,pass);VkPipeline boundPipeline{};
+    auto &stats=nativeFrameStats;stats.streamedBytes=gFrameVertices.size()*sizeof(RasterVertex)+gFrameIndices.size()*4+gCommands.size()*uniformLayout.stride;
     for(size_t i=0;i<gCommands.size();++i){const auto&c=gCommands[i];captureSnapshot(f.commands,pass,i);
         if(c.type==RasterCommand::Clear){VkClearAttachment clear[2]{};unsigned count=0;if(c.clearMask&GL_COLOR_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;memcpy(clear[count].clearValue.color.float32,c.clearColor,16);++count;}if(c.clearMask&GL_DEPTH_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;clear[count++].clearValue.depthStencil.depth=c.clearDepth;}VkClearRect rect{{{0,0},extent},0,1};if(count)vkCmdClearAttachments(f.commands,count,clear,1,&rect);if((c.clearMask&GL_DEPTH_BUFFER_BIT)&&i<gSnapshots[HW_LEGACY_RASTER_WORLD])clearNativeEffectGuides(f.commands);continue;}
         if(c.type==RasterCommand::BackgroundMesh){recordBackground(f,c);continue;}
@@ -686,15 +720,16 @@ bool present() try {
         const bool effects=gFrameGenerationGuidesEnabled&&isEffectGuideDraw(c,i,std::min(gSnapshots[HW_LEGACY_RASTER_WORLD],gCommands.size()));
         const unsigned guide=effects?(gTrackEngineGlow&&c.glowMotionValid&&!hwlegacyd3d12::missionCaster(c)?2u:1u):0u;
         auto descriptors=rasterDescriptors(c,i,f);
-        bindRasterDescriptors(f.commands,descriptors,i,false);vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(c,sky,false,guide));
+        const VkPipeline drawPipeline=pipeline(c,sky,false,guide);++stats.draws;++stats.pipelineBinds;stats.redundantPipelineBinds+=drawPipeline==boundPipeline;boundPipeline=drawPipeline;
+        bindRasterDescriptors(f.commands,descriptors,i,false);vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,drawPipeline);
         // The raster target keeps GL's bottom-up row order until the composite
         // pass, so GL's lower-left viewport and scissor origins apply directly.
         VkViewport viewport{float(c.state.viewport[0]),float(c.state.viewport[1]),float(c.state.viewport[2]),float(c.state.viewport[3]),0,1};vkCmdSetViewport(f.commands,0,1,&viewport);
         int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};vkCmdSetScissor(f.commands,0,1,&scissor);
-        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);if(c.indexCount){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
+        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);if(c.indexCount){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
     }
-    captureSnapshot(f.commands,pass,gCommands.size());nativeFrameTimings.recordMs=elapsedMs(recordStart);
-    vkCmdEndRenderPass(f.commands);recordComposite(f.commands,imageIndex);
+    captureSnapshot(f.commands,pass,gCommands.size());stats.recordMs=elapsedMs(recordStart);nativeLastFrameStats=stats;stats={};
+    vkCmdEndRenderPass(f.commands);markGpu(3);recordComposite(f.commands,imageIndex);markGpu(8);
     const bool captureFrame=testReadback||!frameCaptureRequests.empty();
     if(captureFrame){
         f.readback.reserve(size_t(extent.width)*extent.height*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT);
@@ -703,7 +738,7 @@ bool present() try {
         barrier(f.commands,swapImages[imageIndex],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,usingFidelitySwapchain()?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,VK_ACCESS_TRANSFER_READ_BIT,0);
         VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;host.buffer=f.readback.handle;host.size=VK_WHOLE_SIZE;vkCmdPipelineBarrier(f.commands,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
     }
-    check(vkEndCommandBuffer(f.commands),"end frame commands");
+    markGpu(9);check(vkEndCommandBuffer(f.commands),"end frame commands");
     VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&f.acquired;submit.pWaitDstStageMask=&stage;submit.commandBufferCount=1;submit.pCommandBuffers=&f.commands;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&presentSemaphores[imageIndex];
     check(vkResetFences(device,1,&f.fence),"reset frame fence");check(vkQueueSubmit(queue,1,&submit,f.fence),"submit frame");
     nativeRayFrameSubmitted=rayOutputValid;nativeReconstructionActive=nativePendingReconstruction;
@@ -718,6 +753,7 @@ bool present() try {
     }
     VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};presentInfo.waitSemaphoreCount=1;presentInfo.pWaitSemaphores=&presentSemaphores[imageIndex];presentInfo.swapchainCount=1;presentInfo.pSwapchains=&swapchain;presentInfo.pImageIndices=&imageIndex;
     auto presented=nativePresent(&presentInfo);if(presented==VK_ERROR_OUT_OF_DATE_KHR||presented==VK_SUBOPTIMAL_KHR)recreate=true;else check(presented,"present frame");
+    reportFrameStats();
     if(nativeFrameSerial%120==1){size_t resident=0;std::unordered_set<const MaterialBacking*> seen;for(const auto &entry:materials)if(entry.second.backing&&seen.insert(entry.second.backing.get()).second&&entry.second.backing->resident)++resident;
         HW_DIAG_FPRINTF(stderr,"[VulkanMemory] Registered material identities=%zu, resident raster sets=%zu, ray sets=%zu, tracked image memory=%llu MiB (peak %llu MiB).\n",materials.size(),resident,rayMaterials.size(),nativeImageBytes/(1024*1024),nativeImagePeakBytes/(1024*1024));}
     hwglEndFrame();opened=false;frameIndex=(frameIndex+1)%3;return true;

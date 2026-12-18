@@ -113,13 +113,13 @@ ImagePtr uploadRayMaterial(const hwmodern::RayMaterialImage &source) {
     auto result=createImage(source.width,source.height,source.levels,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,VK_IMAGE_ASPECT_COLOR_BIT,4);
     Buffer staging;size_t total=0;std::vector<VkBufferImageCopy> regions;
     for(const auto &mip:source.mips){total=(total+15)&~size_t(15);VkBufferImageCopy copy{};copy.bufferOffset=total;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,mip.level,mip.layer,1};copy.imageExtent={mip.width,mip.height,1};regions.push_back(copy);total+=mip.bytes.size();}
-    staging.reserve(total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);for(size_t i=0;i<source.mips.size();++i)memcpy(static_cast<char*>(staging.mapped)+regions[i].bufferOffset,source.mips[i].bytes.data(),source.mips[i].bytes.size());
+    staging.reserve(total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=total;for(size_t i=0;i<source.mips.size();++i)memcpy(static_cast<char*>(staging.mapped)+regions[i].bufferOffset,source.mips[i].bytes.data(),source.mips[i].bytes.size());
     VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=uploadPool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;VkCommandBuffer commands{};check(vkAllocateCommandBuffers(device,&allocate,&commands),"material upload commands");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(commands,&begin),"begin material upload");
     barrier(commands,result->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,VK_ACCESS_TRANSFER_WRITE_BIT,source.levels,4);
     vkCmdCopyBufferToImage(commands,staging.handle,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,unsigned(regions.size()),regions.data());
     barrier(commands,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,source.levels,4);
-    check(vkEndCommandBuffer(commands),"end material upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&commands;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit material upload");check(vkQueueWaitIdle(queue),"retire material upload");vkFreeCommandBuffers(device,uploadPool,1,&commands);return result;
+    check(vkEndCommandBuffer(commands),"end material upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&commands;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit material upload");check(idleQueue(),"retire material upload");vkFreeCommandBuffers(device,uploadPool,1,&commands);return result;
 }
 ImagePtr sharedMaterialImage(const hwmodern::RayMaterialImage &source) {
     if(source.materialIndex!=~0u)if(auto cached=findSharedMaterialImage(source.materialIndex))return cached;
@@ -136,33 +136,33 @@ void prepareRays() {
     for(const auto &instance:rayScene->instances){liveMeshes.insert(instance.identity);liveVariants.insert(instance.variantIdentity);}
     const bool generationChanged=rayCacheGeneration!=rayScene->cacheGeneration;
     if(generationChanged||rayMeshes.size()>std::max<size_t>(64,liveMeshes.size()*2)||raySurfaceRanges.size()>std::max<size_t>(128,liveVariants.size()*2)){
-        check(vkDeviceWaitIdle(device),"retire native ray scene cache");rayMeshes.clear();raySurfaceRanges.clear();rayPositions.clear();rayIndices.clear();raySurfaces.clear();
+        check(idleDevice(),"retire native ray scene cache");rayMeshes.clear();raySurfaceRanges.clear();rayPositions.clear();rayIndices.clear();raySurfaces.clear();
         if(generationChanged)rayMaterials.clear();
         rayCacheGeneration=rayScene->cacheGeneration;
     }
     if(rayMaterials.size()>std::max<size_t>(64,rayScene->materialIndices.size()*2)){
-        check(vkDeviceWaitIdle(device),"trim native ray material residency");
+        check(idleDevice(),"trim native ray material residency");
         std::unordered_set<unsigned> live(rayScene->materialIndices.begin(),rayScene->materialIndices.end());
         for(auto it=rayMaterials.begin();it!=rayMaterials.end();)if(!live.count(it->first))it=rayMaterials.erase(it);else ++it;
     }
-    if(rayWidth!=reconstructionWidth||rayHeight!=reconstructionHeight){check(vkDeviceWaitIdle(device),"resize native ray outputs");destroyRayOutput();rayWidth=reconstructionWidth;rayHeight=reconstructionHeight;
+    if(rayWidth!=reconstructionWidth||rayHeight!=reconstructionHeight){check(idleDevice(),"resize native ray outputs");destroyRayOutput();rayWidth=reconstructionWidth;rayHeight=reconstructionHeight;
         for(unsigned i:{0u,1u,2u,3u,4u,5u,6u,7u,11u}){VkFormat fmt=i==2?VK_FORMAT_R32_SFLOAT:i==3?VK_FORMAT_R16G16_SFLOAT:(i==1||i==4)?VK_FORMAT_R32G32B32A32_SFLOAT:VK_FORMAT_R16G16B16A16_SFLOAT;rayImages[i]=createImage(rayWidth,rayHeight,1,fmt,VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_IMAGE_ASPECT_COLOR_BIT);}
         for(auto &history:surfaceHistory)history.reserve(size_t(rayWidth)*rayHeight*16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
     for(auto index:rayScene->materialIndices){if(index>=32768)throw std::runtime_error("Native ray material descriptor limit exceeded");if(rayMaterials.count(index))continue;if(auto shared=findSharedMaterialImage(index)){rayMaterials[index]=shared;continue;}hwmodern::RayMaterialImage image;if(!readRayMaterial||!readRayMaterial(index,image))throw std::runtime_error("Native ray material preparation failed");image.materialIndex=index;rayMaterials[index]=sharedMaterialImage(image);}
     bool changed=false;
     for(const auto &instance:rayScene->instances){if(!rayMeshes.count(instance.identity)){
-        check(vkDeviceWaitIdle(device),"retire ray geometry cache");auto mesh=std::make_unique<RayMesh>();mesh->vertexCount=instance.vertexCount;mesh->indexCount=instance.indexCount;mesh->vertexOffset=unsigned(rayPositions.size()/3);mesh->indexOffset=unsigned(rayIndices.size()/3);
+        check(idleDevice(),"retire ray geometry cache");auto mesh=std::make_unique<RayMesh>();mesh->vertexCount=instance.vertexCount;mesh->indexCount=instance.indexCount;mesh->vertexOffset=unsigned(rayPositions.size()/3);mesh->indexOffset=unsigned(rayIndices.size()/3);
         mesh->vertices.reserve(size_t(instance.vertexCount)*12,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);memcpy(mesh->vertices.mapped,instance.positions,size_t(instance.vertexCount)*12);
         mesh->indices.reserve(size_t(instance.indexCount)*4,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);memcpy(mesh->indices.mapped,instance.indices,size_t(instance.indexCount)*4);
         rayPositions.insert(rayPositions.end(),instance.positions,instance.positions+size_t(instance.vertexCount)*3);rayIndices.insert(rayIndices.end(),instance.indices,instance.indices+instance.indexCount);rayMeshes[instance.identity]=std::move(mesh);changed=true;
     }
         auto &range=raySurfaceRanges[instance.variantIdentity];const size_t bytes=size_t(instance.surfaceCount)*88;
-        if(!range.count){check(vkDeviceWaitIdle(device),"retire ray surface cache");range.offset=unsigned(raySurfaces.size()/88);range.count=instance.surfaceCount;auto source=static_cast<const unsigned char*>(instance.surfaces);raySurfaces.insert(raySurfaces.end(),source,source+bytes);changed=true;}
+        if(!range.count){check(idleDevice(),"retire ray surface cache");range.offset=unsigned(raySurfaces.size()/88);range.count=instance.surfaceCount;auto source=static_cast<const unsigned char*>(instance.surfaces);raySurfaces.insert(raySurfaces.end(),source,source+bytes);changed=true;}
         else if(range.count!=instance.surfaceCount)throw std::runtime_error("Native ray surface identity changed size");
-        else if(memcmp(raySurfaces.data()+size_t(range.offset)*88,instance.surfaces,bytes)){check(vkDeviceWaitIdle(device),"update late ray materials");memcpy(raySurfaces.data()+size_t(range.offset)*88,instance.surfaces,bytes);changed=true;}
+        else if(memcmp(raySurfaces.data()+size_t(range.offset)*88,instance.surfaces,bytes)){check(idleDevice(),"update late ray materials");memcpy(raySurfaces.data()+size_t(range.offset)*88,instance.surfaces,bytes);changed=true;}
     }
-    if(changed){check(vkDeviceWaitIdle(device),"grow ray geometry tables");rayVertices.reserve(rayPositions.size()*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(rayVertices.mapped,rayPositions.data(),rayPositions.size()*4);rayTriangles.reserve(rayIndices.size()*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(rayTriangles.mapped,rayIndices.data(),rayIndices.size()*4);raySurfaceBuffer.reserve(raySurfaces.size(),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(raySurfaceBuffer.mapped,raySurfaces.data(),raySurfaces.size());}
+    if(changed){check(idleDevice(),"grow ray geometry tables");rayVertices.reserve(rayPositions.size()*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(rayVertices.mapped,rayPositions.data(),rayPositions.size()*4);rayTriangles.reserve(rayIndices.size()*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(rayTriangles.mapped,rayIndices.data(),rayIndices.size()*4);raySurfaceBuffer.reserve(raySurfaces.size(),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);memcpy(raySurfaceBuffer.mapped,raySurfaces.data(),raySurfaces.size());}
     auto &flight=rayFlights[frameIndex];const size_t count=rayScene->instances.size();flight.descriptions.resize(count);
     flight.instances.reserve(count*sizeof(VkAccelerationStructureInstanceKHR),VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);flight.offsets.reserve(count*16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);flight.motion.reserve(count*76,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);flight.lights.reserve(std::max<size_t>(1,rayScene->lights.size())*sizeof(hwmodern::ResolvedSceneLight),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);flight.constants.reserve(224,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     memcpy(flight.constants.mapped,rayScene->constants.data(),224);if(!rayScene->lights.empty())memcpy(flight.lights.mapped,rayScene->lights.data(),rayScene->lights.size()*sizeof(hwmodern::ResolvedSceneLight));

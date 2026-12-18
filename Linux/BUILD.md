@@ -46,6 +46,17 @@ acquisition), `record_ms` (vertex upload and raster command recording), their su
 `cpu_ms`, and the end-to-end `frame_ms`; `summary` rows give the median and p95 of
 `cpu_ms`. The exit status is non-zero on any mismatch or missing sample.
 
+For profiling the game itself, `HW_VULKAN_STATS=1` prints a `[VulkanFrame]` line to
+stderr for every 120 presented frames: their wall time, mean draws, redundant pipeline
+and vertex-buffer binds, streamed KiB, CPU preparation and recording time, image
+uploads and idle waits, and mean GPU time per pass (rays, shadows, raster, dust volume,
+god rays, dust screen, reconstruction, final composite, tail) from timestamp queries
+read after the normal frame fence. Without the variable no query pools are created
+and no timestamps are written; with it, the point benchmark's smallest frame grows by
+about 7 µs on Iris Xe. `HW_VULKAN_HEADLESS=1` renders through
+`VK_EXT_headless_surface` while the SDL window still takes input, so a GPU that cannot
+present to the current X server (for example under Xvfb) can still be measured.
+
 ## Not available on Linux
 
 - DLSS, XeSS, FSR and frame generation; anti-aliasing resolves to FXAA

@@ -41,7 +41,7 @@ void prepareNativeEffectGuides() {
     }
     auto &flight=effectFlights[frameIndex];
     if(flight.width!=rayWidth||flight.height!=rayHeight){
-        check(vkDeviceWaitIdle(device),"resize native effect guides");
+        check(idleDevice(),"resize native effect guides");
         const auto usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         flight.depth=createImage(rayWidth,rayHeight,1,VK_FORMAT_R32_SFLOAT,usage,VK_IMAGE_ASPECT_COLOR_BIT);
         flight.motion=createImage(rayWidth,rayHeight,1,VK_FORMAT_R16G16_SFLOAT,usage,VK_IMAGE_ASPECT_COLOR_BIT);

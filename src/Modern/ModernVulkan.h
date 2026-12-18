@@ -25,10 +25,21 @@ const char *frameGenerationReason(int requested);
 unsigned long long presentedFrames();
 // Linux test tools: pass to initialize() to render through VK_EXT_headless_surface.
 inline void *headlessWindow(){static char token;return &token;}
-// CPU time of the last present(): preparation before image acquisition, then
-// upload and raster command recording. Acquire, submit and waits are excluded.
-struct FrameTimings{double prepareMs=0,recordMs=0;};
-FrameTimings lastFrameTimings();
+// Statistics of the last present(). Times are CPU time: preparation before image
+// acquisition, then upload and raster command recording; acquire, submit and waits
+// are excluded. Counts cover the raster replay; streamed bytes are the frame's
+// vertices, indices and raster constants. Image uploads and idle waits count
+// everything since the previous present(). GPU pass times, named by gpuPassNames,
+// belong to the frame that last used this flight slot; they are read after its
+// normal fence wait and are zero when the device has no timestamps.
+constexpr const char *gpuPassNames[]={"rays","shadows","raster","dust_volume","god_rays","dust_screen","reconstruction","final","tail"};
+constexpr unsigned kGpuPasses=sizeof gpuPassNames/sizeof *gpuPassNames;
+struct FrameStats{
+    double prepareMs=0,recordMs=0,gpuMs[kGpuPasses]={};
+    unsigned draws=0,pipelineBinds=0,redundantPipelineBinds=0,vertexBufferBinds=0,imageUploads=0,idleWaits=0;
+    unsigned long long streamedBytes=0,imageUploadBytes=0;
+};
+FrameStats lastFrameStats();
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);

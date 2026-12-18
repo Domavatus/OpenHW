@@ -67,7 +67,7 @@ void releaseNativeReconstruction() {
 void prepareNativeReconstruction() {
     const int requested=compositeScene?compositeScene->antiAliasing:0;
     if(requested==reconstructionMode&&fidelityDisplayWidth==extent.width&&fidelityDisplayHeight==extent.height)return;
-    check(vkDeviceWaitIdle(device),"change reconstruction mode");releaseNativeReconstruction();reconstructionMode=requested;fidelityDisplayWidth=extent.width;fidelityDisplayHeight=extent.height;
+    check(idleDevice(),"change reconstruction mode");releaseNativeReconstruction();reconstructionMode=requested;fidelityDisplayWidth=extent.width;fidelityDisplayHeight=extent.height;
     nativeResolvedAA=requested==HW_MODERN_AA_OFF?HW_MODERN_AA_OFF:HW_MODERN_AA_FXAA;
     const float ratio=reconstructionRatio(requested);reconstructionWidth=std::max(1u,unsigned(std::lround(extent.width/ratio)));reconstructionHeight=std::max(1u,unsigned(std::lround(extent.height/ratio)));
     if(useNativeDlss(requested)){
@@ -96,7 +96,7 @@ void resizeReconstructionTargets() {
     // Target dimensions follow the requested reconstruction mode, while the
     // legacy raster recorder remains at display resolution for UI precision.
     if(sceneInputWidth==reconstructionWidth&&sceneInputHeight==reconstructionHeight&&resolvedScene)return;
-    check(vkDeviceWaitIdle(device),"resize native reconstruction targets");
+    check(idleDevice(),"resize native reconstruction targets");
     if(sceneFramebuffer)vkDestroyFramebuffer(device,sceneFramebuffer,nullptr);sceneFramebuffer={};sceneInput.reset();resolvedScene.reset();
     sceneInputWidth=reconstructionWidth;sceneInputHeight=reconstructionHeight;
     const auto usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;

@@ -172,13 +172,15 @@ void recordComposite(VkCommandBuffer commands,unsigned imageIndex) {
         for(const auto &image:{dustNear,dustFar})barrier(commands,image->handle,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
         constants.presenterPadding[1]=cache?1.f:3.f;
     }
+    markGpu(4);
     if(constants.godRays>0&&constants.dustSunDirectionValid[3]>.5f&&constants.presenterPadding[1]==3.f){barrier(commands,godRayField->handle,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);auto set=compositeDescriptors(2,constants);fullscreenPass(commands,godRayPass,godRayFramebuffer,godRayPipeline,set,godRayWidth,godRayHeight);barrier(commands,godRayField->handle,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);constants.godRaySourceExternal|=32u;if(!constants.dustVolumeCount)constants.dustRenderEnabled=0;}
+    markGpu(5);
     if(constants.dustRenderEnabled){barrier(commands,dustScreen->handle,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);auto set=compositeDescriptors(3,constants);const bool guided=compositeScene&&compositeScene->frameGeneration!=HW_MODERN_FRAME_GENERATION_OFF;
         if(guided)barrier(commands,cloudEffectGuide->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         fullscreenPass(commands,guided?dustGuidePass:hdrPass,guided?dustGuideFramebuffer:dustFramebuffer,guided?dustGuidePipeline:dustPipeline,set,dustWidth,dustHeight);
         if(guided){barrier(commands,cloudEffectGuide->handle,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);cloudEffectGuideValid=true;}
         barrier(commands,dustScreen->handle,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);constants.presenterPadding[1]=2.f;}
-    evaluateNativeReconstruction(commands,constants);
-    recordNativeFrameGeneration(commands,constants);
+    markGpu(6);evaluateNativeReconstruction(commands,constants);
+    recordNativeFrameGeneration(commands,constants);markGpu(7);
     auto set=compositeDescriptors(4,constants);fullscreenPass(commands,finalPass,framebuffers[imageIndex],presentPipeline,set,extent.width,extent.height);
 }
