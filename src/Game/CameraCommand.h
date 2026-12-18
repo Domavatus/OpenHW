@@ -116,6 +116,10 @@ void ccForwardFocus(CameraCommand *cameracommand);
 void ccCancelFocus(CameraCommand *cameracommand);
 void ccViewToggleMissionSphere(CameraCommand *cameracommand);
 void ccControl(CameraCommand *cameracommand);
+/* Hold the camera where it is: it stops following the focused ships (orbit
+   and zoom still work) until toggled again or any new focus is set. */
+extern bool32 ccCameraHeld;
+void ccCameraHoldToggle(void);
 void ccLockOnTargetNow(CameraCommand *cameracommand);
 
 void ccSetModeFlag(CameraCommand *cameracommand,udword ccModeFlag);     // use CCMODE_whatever flags

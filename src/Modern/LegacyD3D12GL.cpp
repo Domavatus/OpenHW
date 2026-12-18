@@ -864,9 +864,61 @@ void configureDrawCommand(RasterCommand &command,
 }
 
 void recordDraw(GLenum mode, const std::vector<RasterVertex> &vertices,
-                bool verticesArePretransformed = false)
+                bool verticesArePretransformed = false);
+
+/* glPointSize: the native rasterizers draw every point as one pixel (D3D12
+   has no point size). Expand larger points into screen-aligned squares of
+   the requested pixel size in clip space, recorded as pretransformed
+   triangles. Points are drawn unlit, as everywhere in this game. */
+bool recordSizedPoints(const std::vector<RasterVertex> &vertices)
+{
+    const float size = g.pointSize;
+    if (!(size > 1.25f)) return false;
+    const float halfX = size / static_cast<float>(std::max(1, g.draw.viewport[2]));
+    const float halfY = size / static_cast<float>(std::max(1, g.draw.viewport[3]));
+    std::vector<RasterVertex> quads;
+    quads.reserve(vertices.size() * 6);
+    for (const RasterVertex &source : vertices)
+    {
+        RasterVertex v = source;
+        if (gpuFixedFunctionRuntimeEnabled())
+        {
+            const std::array<float, 4> eye = transform(g.modelview, source.position[0], source.position[1], source.position[2], source.position[3]);
+            const std::array<float, 4> clip = transform(g.projection, eye[0], eye[1], eye[2], eye[3]);
+            v.position[0] = clip[0];
+            v.position[1] = -clip[1];
+            v.position[2] = 0.5f * (clip[2] + clip[3]);
+            v.position[3] = clip[3];
+            v.fogFactor = fogFactorForEyeVertex(eye);
+            v.clipDistance = g.clipPlane0 ?
+                (g.clipEquationEye[0] * eye[0] + g.clipEquationEye[1] * eye[1] +
+                 g.clipEquationEye[2] * eye[2] + g.clipEquationEye[3] * eye[3]) : 1.0f;
+        }
+        if (v.position[3] <= 0.0f) continue;
+        const float dx = halfX * v.position[3], dy = halfY * v.position[3];
+        RasterVertex c[4] = {v, v, v, v};
+        c[0].position[0] -= dx; c[0].position[1] -= dy;
+        c[1].position[0] += dx; c[1].position[1] -= dy;
+        c[2].position[0] -= dx; c[2].position[1] += dy;
+        c[3].position[0] += dx; c[3].position[1] += dy;
+        quads.push_back(c[0]); quads.push_back(c[1]); quads.push_back(c[2]);
+        quads.push_back(c[2]); quads.push_back(c[1]); quads.push_back(c[3]);
+    }
+    if (!quads.empty())
+    {
+        const bool cull = g.draw.cullFace;
+        g.draw.cullFace = false;
+        recordDraw(GL_TRIANGLES, quads, true);
+        g.draw.cullFace = cull;
+    }
+    return true;
+}
+
+void recordDraw(GLenum mode, const std::vector<RasterVertex> &vertices,
+                bool verticesArePretransformed)
 {
     if (vertices.empty()) return;
+    if (mode == GL_POINTS && !verticesArePretransformed && recordSizedPoints(vertices)) return;
     if (!gFrameRecording) gDetachedDirty = true;
     RasterCommand command;
     command.type = RasterCommand::Draw;

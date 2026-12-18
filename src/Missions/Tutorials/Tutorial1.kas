@@ -4992,7 +4992,9 @@ FSM Tutorial10
         ENDINIT
 
         WATCH
-            IF (TutNextButtonClicked() && (TutCameraFocusedOnShipType("LightInterceptor") == 10))
+            IF (TutNextButtonClicked() && (TutCameraFocusedOnShipType("LightInterceptor") == 10) &&
+                (SelectContainsShipTypes("LightInterceptor") == 10) &&
+                (!SelectContainsShipTypes("Mothership,ResourceCollector,ResearchShip")))
                 TutHideText();
                 TutHideNextButton();
                 TutHideBackButton();

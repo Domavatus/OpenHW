@@ -86,6 +86,7 @@ typedef enum
     kbMUSIC_NEXT,
 
     kbWAYPOINTS,
+    kbCAMERA_HOLD,
 
     kbTOTAL_COMMANDS
 } CommandsToBind;

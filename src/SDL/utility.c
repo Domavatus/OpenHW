@@ -833,6 +833,7 @@ scriptEntry utyOptionsList[] =
     {"MUSIC_PREVIOUS",          scriptSetUdwordCB, &kbKeySavedKeys[kbMUSIC_PREVIOUS]},
     {"MUSIC_NEXT",              scriptSetUdwordCB, &kbKeySavedKeys[kbMUSIC_NEXT]},
     {"WAYPOINTS",               scriptSetUdwordCB, &kbKeySavedKeys[kbWAYPOINTS]},
+    {"CAMERA_HOLD",             scriptSetUdwordCB, &kbKeySavedKeys[kbCAMERA_HOLD]},
     {"KeyBindingsVersion",      scriptSetUdwordCB, &kbKeyBindingsVersion},
     {"opMouseSens",             scriptSetUdwordCB, &opMouseSens},
     {"mouseCursorScalePercent", scriptSetUdwordCB, &mouseCursorScalePercent},

@@ -271,6 +271,7 @@ mrKeyFunction[] =
     {{NUMSLASHKEY , 0,      0,      0}, 1, RPE_KeyDown},
     {{NUMDOTKEY   , 0,      0,      0}, 1, RPE_KeyDown},
 #else
+    {{NKEY        , 0,      0,      0}, 1, RPE_KeyDown},
     {{UKEY        , 0,      0,      0}, 1, RPE_KeyDown},
     {{YKEY        , 0,      0,      0}, 1, RPE_KeyDown},
     {{QKEY        , 0,      0,      0}, 1, RPE_KeyDown},
@@ -1816,6 +1817,13 @@ void mrKeyPress(sdword ID)
 
     switch (ID)
     {
+        case NKEY:
+            if (!keyIsHit(CONTROLKEY) && !keyIsHit(ALTKEY) && !keyIsHit(RALTKEY) &&
+                (!(tutorial==TUTORIAL_ONLY) || tutEnable.bFocus))
+            {
+                ccCameraHoldToggle();
+            }
+            break;
         case SHIFTKEY:
             if (mrHoldRight != mrCameraMotion)
             {

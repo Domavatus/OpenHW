@@ -8,6 +8,7 @@
 // =============================================================================
 
 #include "CameraCommand.h"
+#include "CommandWrap.h"
 #include "CataclysmCampaign.h"
 
 #include "Alliance.h"
@@ -843,10 +844,19 @@ void FocusOnNewEntry(CameraCommand *cameracommand,CameraStackEntry *entry)
     Outputs     :
     Return      :
 ----------------------------------------------------------------------------*/
+bool32 ccCameraHeld = FALSE;
+
+void ccCameraHoldToggle(void)
+{
+    ccCameraHeld = !ccCameraHeld;
+    clCommandMessage(ccCameraHeld ? "Camera held - N or a new focus releases it" : "Camera follows the focus");
+}
+
 void ccInit(CameraCommand *cameracommand)
 {
     CameraStackEntry *firstentry;
 
+    ccCameraHeld = FALSE;
     listInit(&cameracommand->camerastack);
     cameracommand->ViewEntireMissphere = FALSE;
     cameracommand->dontUseVelocityPredInChase = FALSE;
@@ -1057,6 +1067,7 @@ void ccFocusGeneral(CameraCommand *cameracommand,FocusCommand *focuscom, bool32 
     {
         return;
     }
+    ccCameraHeld = FALSE;
 
     if (focuscom->numShips < 1)
     {
@@ -1191,6 +1202,7 @@ void ccChangeAngleDeclination(CameraCommand *cameracommand,real32 angle,real32 d
 ----------------------------------------------------------------------------*/
 void ccFocusFar(CameraCommand *cameracommand,FocusCommand *focuscom, Camera *currentCamera)
 {
+    ccCameraHeld = FALSE;
     CameraStackEntry *oldentry;
     CameraStackEntry *entry;
     udword excesssize;
@@ -1245,6 +1257,7 @@ void ccFocusFar(CameraCommand *cameracommand,FocusCommand *focuscom, Camera *cur
 bool32 ccFocusExact(CameraCommand *cameracommand,CameraCommand *focustocopy)
 {
     FocusCommand *currentfocus = currentFocus(focustocopy);
+    ccCameraHeld = FALSE;
 
     if (currentfocus->numShips < 1)
     {
@@ -1307,6 +1320,7 @@ void ccCancelFocus(CameraCommand *cameracommand)
 
     if((tutorial==TUTORIAL_ONLY) && !tutEnable.bFocusCancel)
         return;
+    ccCameraHeld = FALSE;
 
     oldentry = currentCameraStackEntry(cameracommand);
     node = oldentry->stacklink.prev;
@@ -1638,7 +1652,12 @@ void ccControl(CameraCommand *cameracommand)
     if (cameracommand->actualcamera.ignoreZoom)
         return;
 
-    if (cameracommand->lockCameraTimeStamp == 0.0f)
+    if (ccCameraHeld)
+    {                                   /* keep the look-at point where it is */
+        targetDistance = curentry->remembercam.closestZoom;
+        focusOnScreen = FOCUS_NO_SHIPS;
+    }
+    else if (cameracommand->lockCameraTimeStamp == 0.0f)
         focusOnScreen = NewSetFocusPoint(curentry, &targetDistance);
     else
     {

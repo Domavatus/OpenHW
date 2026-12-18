@@ -10,13 +10,18 @@
 #include "MouseWindowConfinement.h"
 
 static Uint32 mouseConfinedWindow;
+unsigned int shipPilotActive(void);
+unsigned int shipPilotCommandMode(void);
 void mouseRefreshWindowConfinement(void)
 {
     SDL_Window *focused=SDL_GetKeyboardFocus();
 #ifdef HW_LINUX
     /* A desktop window must let the pointer leave; camera drags use relative
-       mode, which holds the pointer on its own. */
-    if(focused && !(SDL_GetWindowFlags(focused)&SDL_WINDOW_FULLSCREEN)) focused=NULL;
+       mode, which holds the pointer on its own. Flying a ship turns the view
+       when the pointer presses against the window edge, so keep it inside
+       while piloting (outside the command overlay). */
+    if(focused && !(SDL_GetWindowFlags(focused)&SDL_WINDOW_FULLSCREEN) &&
+       !(shipPilotActive() && !shipPilotCommandMode())) focused=NULL;
 #endif
     mouseWindowConfinementUpdate(&mouseConfinedWindow,focused);
 }
