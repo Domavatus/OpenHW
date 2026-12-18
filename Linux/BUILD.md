@@ -29,22 +29,33 @@ checks rendered pixels on synthetic scenes. It needs a device with ray tracing;
 Mesa's software driver (llvmpipe) qualifies. `-DHW_ENABLE_ASAN=ON` builds with
 AddressSanitizer.
 
-`cmake --build out/linux --target vulkan_points_benchmark && out/linux/vulkan_points_benchmark [revision]`
-measures two-pixel `GL_POINTS` on a 64 × 64 grid in a 128 × 128 image: 128, 512,
-2,048 and 4,096 points drawn one per draw, in groups of 32, in one draw, and one per
-call with the opt-in `HW_BATCH_POINTS=1` batching that merges up to 32 compatible
-points into one draw. It needs
+`cmake --build out/linux --target vulkan_raster_benchmark && out/linux/vulkan_raster_benchmark [revision] [all|points|fleet]`
+runs synthetic scenes through the production recorder and Vulkan replay. It needs
 neither ray tracing, game data nor a display; it renders through
 `VK_EXT_headless_surface` on the device the game would choose
-(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` selects llvmpipe). Every
-variant must first reproduce the reference image byte for byte, and a mixed scene
-(sizes, blending, a translucent quad, matrix changes, overlap and clipping) must render
-identically with batching on and off. The CSV on stdout has a
-`sample` row per measured frame (three runs of 25 after five warm-up frames, variant
-order rotated) with `geometry_ms` (GL calls), `prepare_ms` (work before image
-acquisition), `record_ms` (vertex upload and raster command recording), their sum
-`cpu_ms`, and the end-to-end `frame_ms`; `summary` rows give the median and p95 of
-`cpu_ms`. The exit status is non-zero on any mismatch or missing sample.
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` selects llvmpipe).
+
+- `points` draws two-pixel `GL_POINTS` on a 64 × 64 grid in a 128 × 128 image: 128,
+  512, 2,048 and 4,096 points one per draw, in groups of 32, in one draw, and one per
+  call with the opt-in `HW_BATCH_POINTS=1` batching that merges up to 32 compatible
+  points into one draw. Every variant must reproduce the reference image byte for
+  byte, and a mixed scene (sizes, blending, a translucent quad, matrix changes,
+  overlap and clipping) must render identically with batching on and off.
+- `fleet` draws 20 and 200 textured 240-triangle hulls at 640 × 360, four material
+  runs each, issued like `Mesh.c`'s immediate path, with a fixed and a turning camera,
+  each with the replay's binding cache off and on. Both must give identical images.
+
+The CSV on stdout has a `sample` row per measured frame (three runs of 25 after five
+warm-up frames, variant order rotated) with the scene, variant, `items` (points or
+ships), draws, pipeline binds that repeated the bound pipeline, `geometry_ms` (GL
+calls), `prepare_ms` (work before image acquisition), `record_ms` (vertex upload and
+raster command recording), their sum `cpu_ms`, and the end-to-end `frame_ms`;
+`summary` rows give the median and p95 of `cpu_ms`. The exit status is non-zero on
+any mismatch or missing sample.
+
+Within each raster pass the replay skips re-binding an unchanged pipeline, vertex or
+index buffer, viewport or scissor, and forgets that state at clears, snapshots and
+background draws. `HW_VULKAN_BIND_CACHE=0` binds everything for every draw as before.
 
 For profiling the game itself, `HW_VULKAN_STATS=1` prints a `[VulkanFrame]` line to
 stderr for every 120 presented frames: their wall time, mean draws, redundant pipeline
@@ -52,7 +63,7 @@ and vertex-buffer binds, streamed KiB, CPU preparation and recording time, image
 uploads and idle waits, and mean GPU time per pass (rays, shadows, raster, dust volume,
 god rays, dust screen, reconstruction, final composite, tail) from timestamp queries
 read after the normal frame fence. Without the variable no query pools are created
-and no timestamps are written; with it, the point benchmark's smallest frame grows by
+and no timestamps are written; with it, the raster benchmark's smallest point frame grows by
 about 7 µs on Iris Xe. `HW_VULKAN_HEADLESS=1` renders through
 `VK_EXT_headless_surface` while the SDL window still takes input, so a GPU that cannot
 present to the current X server (for example under Xvfb) can still be measured.

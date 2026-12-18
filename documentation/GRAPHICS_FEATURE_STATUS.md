@@ -10,6 +10,7 @@ Choose **Graphics API** on the Launcher home screen and start the game again. **
 | NVIDIA DLSS Super Resolution, DLAA and Ray Reconstruction | Supported RTX GPU, driver and applicable mode | Experimental on supported RTX GPU, driver and applicable mode |
 | Intel XeSS Super Resolution | Available on supported adapters | Experimental on supported adapters |
 | Frame generation | AMD FSR on supported configurations | AMD FSR on supported configurations |
+| Raster binding cache (`HW_VULKAN_BIND_CACHE=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark and smoke test |
 | Batched sensor points (`HW_BATCH_POINTS=1`, off by default) | Untested; uses the shared recorder | Experimental; verified pixel-identical in the Linux point benchmark |
 
 The current presentation paths expose AMD FSR for frame generation. NVIDIA DLSS and Intel XeSS upscaling are separate from their vendors’ frame-generation features.

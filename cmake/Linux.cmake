@@ -285,7 +285,7 @@ endforeach()
 
 # GPU check of the renderer on synthetic scenes; needs no game data.
 # Synthetic renderer checks: the smoke test and the point benchmark.
-foreach(_tool vulkan_renderer_smoke vulkan_points_benchmark)
+foreach(_tool vulkan_renderer_smoke vulkan_raster_benchmark)
     add_executable(${_tool} EXCLUDE_FROM_ALL
         "${HW_SOURCE_DIR}/tools/${_tool}.cpp"
         "${_modern}/WindowsStartupProgress.cpp"

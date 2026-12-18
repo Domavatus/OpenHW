@@ -1,8 +1,10 @@
-// Synthetic Vulkan point benchmark: no game data, no ray tracing, no desktop input.
-// Draws two-pixel GL_POINTS on a 64x64 grid through the production recorder and
-// Vulkan replay, checks every pixel, then times CPU preparation and recording.
+// Synthetic Vulkan raster benchmark: no game data, no ray tracing, no desktop input.
+// Through the production recorder and Vulkan replay it draws two-pixel GL_POINTS on
+// a 64x64 grid (checked pixel by pixel) and fleets of textured hulls issued like
+// Mesh.c's immediate fallback, then times CPU preparation and recording.
 #include "../src/Modern/LegacyD3D12GL.cpp"
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -22,7 +24,7 @@ constexpr unsigned kRuns = 3, kWarmup = 5, kMeasured = 25;
 struct Variant { const char *name; unsigned group; bool batch; };
 constexpr Variant kVariants[] = {{"separate", 1, false}, {"group32", 32, false}, {"single", 0, false}, {"batched", 1, true}};
 
-struct Sample { double geometry, prepare, record, frame; unsigned draws; };
+struct Sample { double geometry, prepare, record, frame; unsigned draws, redundantPipelines; };
 
 void require(bool condition, const std::string &message)
 {
@@ -89,7 +91,7 @@ Sample frame(unsigned count, const Variant &variant)
     require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
     const auto timings = hwvulkan::lastFrameStats();
     return {milliseconds(geometryEnd - geometryStart), timings.prepareMs, timings.recordMs,
-            milliseconds(Clock::now() - start), draws};
+            milliseconds(Clock::now() - start), draws, timings.redundantPipelineBinds};
 }
 
 // One GL call per point, as the game issues them, with every case that must
@@ -124,11 +126,12 @@ void recordMixedPoints(unsigned count)
 }
 
 // Renders one frame and returns its RGBA pixels, rows from the top.
-std::vector<unsigned char> capture(const std::function<void()> &record, bool batch, unsigned &draws)
+std::vector<unsigned char> capture(const std::function<void()> &record, bool batch, unsigned &draws,
+                                   unsigned width = kSize, unsigned height = kSize)
 {
     gBatchPoints = batch;
     hwvulkan::testReadback = true;
-    hwvulkan::beginFrame(kSize, kSize);
+    hwvulkan::beginFrame(width, height);
     require(hwvulkan::frameOpen(), "open Vulkan frame");
     record();
     draws = drawCommands();
@@ -138,8 +141,8 @@ std::vector<unsigned char> capture(const std::function<void()> &record, bool bat
     gBatchPoints = false;
     const auto *data = static_cast<const unsigned char *>(slot.readback.mapped);
     const bool bgra = hwvulkan::format == VK_FORMAT_B8G8R8A8_UNORM;
-    std::vector<unsigned char> rgba(kSize * kSize * 4);
-    for (unsigned p = 0; p < kSize * kSize; ++p)
+    std::vector<unsigned char> rgba(size_t(width) * height * 4);
+    for (size_t p = 0; p < size_t(width) * height; ++p)
     {
         rgba[p * 4] = data[p * 4 + (bgra ? 2 : 0)];
         rgba[p * 4 + 1] = data[p * 4 + 1];
@@ -218,6 +221,134 @@ void verify(unsigned count, const Variant &variant)
     require(lit == count * 4, "each point must cover exactly four pixels");
 }
 
+// --- Fleets: repeated hulls, four materials per hull, a distinct transform per ship.
+constexpr unsigned kFleetWidth = 640, kFleetHeight = 360, kHullRuns = 4, kRunTriangles = 60;
+constexpr unsigned kFleets[] = {20, 200};
+struct HullTriangle { float position[3][3], uv[3][2]; unsigned char shade; };
+std::vector<HullTriangle> gHull;
+GLuint gMaterials[4];
+
+// A squashed 12x10 UV sphere: 240 triangles in four material runs, shaded on the
+// CPU as Mesh.c does, with nearest-filtered checker textures for exact images.
+void buildFleetAssets()
+{
+    constexpr unsigned rings = 12, segments = kHullRuns * kRunTriangles / (2 * rings);
+    constexpr float pi = 3.14159265f;
+    auto point = [](unsigned ring, unsigned segment, float *p, float *uv) {
+        const float theta = pi * ring / rings, phi = 2 * pi * segment / segments;
+        p[0] = 2.0f * std::sin(theta) * std::cos(phi);
+        p[1] = 0.6f * std::cos(theta);
+        p[2] = 0.8f * std::sin(theta) * std::sin(phi);
+        uv[0] = float(segment) / segments;
+        uv[1] = float(ring) / rings;
+    };
+    for (unsigned r = 0; r < rings; ++r)
+        for (unsigned s = 0; s < segments; ++s)
+            for (unsigned half = 0; half < 2; ++half)
+            {
+                HullTriangle t{};
+                const unsigned corners[2][3][2] = {{{r, s}, {r + 1, s}, {r + 1, s + 1}}, {{r, s}, {r + 1, s + 1}, {r, s + 1}}};
+                for (unsigned c = 0; c < 3; ++c) point(corners[half][c][0], corners[half][c][1], t.position[c], t.uv[c]);
+                t.shade = static_cast<unsigned char>(96 + (r * 7 + s * 13 + half * 29) % 160);
+                gHull.push_back(t);
+            }
+    hwglGenTextures(4, gMaterials);
+    for (unsigned m = 0; m < 4; ++m)
+    {
+        std::vector<unsigned char> texels(32 * 32 * 4);
+        for (unsigned i = 0; i < 32 * 32; ++i)
+        {
+            const bool dark = ((i % 32) / 4 + (i / 32) / 4) % 2;
+            const auto c = colorOf(m * 7 + 3);
+            for (unsigned k = 0; k < 3; ++k) texels[i * 4 + k] = static_cast<unsigned char>(dark ? c[k] / 2 : c[k]);
+            texels[i * 4 + 3] = 255;
+        }
+        hwglBindTexture(GL_TEXTURE_2D, gMaterials[m]);
+        hwglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        hwglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        hwglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels.data());
+    }
+}
+
+// Ships on a grid facing a camera that turns by `cameraDegrees`.
+void recordFleet(unsigned ships, float cameraDegrees)
+{
+    hwglViewport(0, 0, kFleetWidth, kFleetHeight);
+    hwglClearColor(0, 0, 0, 1);
+    hwglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    hwglMatrixMode(GL_PROJECTION); hwglLoadIdentity();
+    hwglFrustum(-1.78, 1.78, -1.0, 1.0, 1.0, 400.0);
+    hwglMatrixMode(GL_MODELVIEW); hwglLoadIdentity();
+    hwglTranslatef(0, 0, -40); hwglRotatef(cameraDegrees, 0, 1, 0);
+    for (GLenum cap : {GL_LIGHTING, GL_BLEND}) hwglDisable(cap);
+    for (GLenum cap : {GL_TEXTURE_2D, GL_DEPTH_TEST, GL_CULL_FACE}) hwglEnable(cap);
+    const unsigned columns = unsigned(std::ceil(std::sqrt(ships * 16.0 / 9.0)));
+    const unsigned rows = (ships + columns - 1) / columns;
+    const float spacing = 64.0f / columns;
+    for (unsigned i = 0; i < ships; ++i)
+    {
+        hwglPushMatrix();
+        hwglTranslatef((i % columns + 0.5f - columns / 2.0f) * spacing, (i / columns + 0.5f - rows / 2.0f) * spacing,
+                       float(i % 3) * spacing);
+        hwglRotatef(float(i * 37 % 360), 0.3f, 1, 0);
+        hwglScalef(spacing * 0.3f, spacing * 0.3f, spacing * 0.3f);
+        for (unsigned run = 0; run < kHullRuns; ++run)
+        {
+            hwglBindTexture(GL_TEXTURE_2D, gMaterials[(i + run) % 4]);
+            hwglBegin(GL_TRIANGLES);
+            for (unsigned t = run * kRunTriangles; t < (run + 1) * kRunTriangles; ++t)
+            {
+                const auto &tri = gHull[t];
+                hwglColor4ub(tri.shade, tri.shade, tri.shade, 255);
+                for (unsigned c = 0; c < 3; ++c)
+                {
+                    hwglTexCoord2f(tri.uv[c][0], tri.uv[c][1]);
+                    hwglVertex3f(tri.position[c][0], tri.position[c][1], tri.position[c][2]);
+                }
+            }
+            hwglEnd();
+        }
+        hwglPopMatrix();
+    }
+    for (GLenum cap : {GL_TEXTURE_2D, GL_DEPTH_TEST, GL_CULL_FACE}) hwglDisable(cap);
+}
+
+Sample fleetFrame(unsigned ships, float cameraDegrees)
+{
+    const auto start = Clock::now();
+    hwvulkan::beginFrame(kFleetWidth, kFleetHeight);
+    require(hwvulkan::frameOpen(), "open Vulkan frame");
+    const auto geometryStart = Clock::now();
+    recordFleet(ships, cameraDegrees);
+    const auto geometryEnd = Clock::now();
+    require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
+    const auto s = hwvulkan::lastFrameStats();
+    return {milliseconds(geometryEnd - geometryStart), s.prepareMs, s.recordMs, milliseconds(Clock::now() - start),
+            s.draws, s.redundantPipelineBinds};
+}
+
+// Cached and uncached replay must produce the same bytes, and ships must be visible.
+void verifyFleets()
+{
+    for (unsigned ships : kFleets)
+    {
+        unsigned draws = 0;
+        std::vector<unsigned char> images[2];
+        for (bool cached : {false, true})
+        {
+            hwvulkan::bindingCache = cached;
+            images[cached] = capture([ships] { recordFleet(ships, 15); }, false, draws, kFleetWidth, kFleetHeight);
+        }
+        hwvulkan::bindingCache = true;
+        require(images[0] == images[1], "cached bindings change the fleet image");
+        require(draws == ships * kHullRuns, "every hull material run must be one draw");
+        size_t lit = 0;
+        for (size_t p = 0; p < images[0].size(); p += 4) lit += images[0][p] || images[0][p + 1] || images[0][p + 2];
+        require(lit > size_t(kFleetWidth) * kFleetHeight / 50, "fleet must cover the image");
+        std::printf("# fleet %u ships: %u draws, %zu lit pixels, cached and uncached images identical\n", ships, draws, lit);
+    }
+}
+
 double median(std::vector<double> v)
 {
     std::sort(v.begin(), v.end());
@@ -250,35 +381,63 @@ int main(int argc, char **argv) try
     std::printf("# adapter=%s driver=%s %s surface=headless revision=%s build=%s\n",
                 device.properties.deviceName, driver.driverName, driver.driverInfo, revision.c_str(), flags);
 
-    for (unsigned count : kCounts)
-        for (const auto &variant : kVariants) verify(count, variant);
-    std::printf("# images: all variants match the reference exactly\n");
-    verifyBatching();
-
-    std::printf("row,revision,build,scene,variant,points,draws,run,iteration,geometry_ms,prepare_ms,record_ms,cpu_ms,frame_ms\n");
-    for (unsigned count : kCounts)
+    const std::string suite = argc > 2 ? argv[2] : "all";
+    require(suite == "all" || suite == "points" || suite == "fleet", "suite must be all, points or fleet");
+    const bool points = suite != "fleet", fleets = suite != "points";
+    if (points)
     {
-        std::vector<double> cpu[std::size(kVariants)];
+        for (unsigned count : kCounts)
+            for (const auto &variant : kVariants) verify(count, variant);
+        std::printf("# images: all point variants match the reference exactly\n");
+        verifyBatching();
+    }
+    if (fleets)
+    {
+        buildFleetAssets();
+        verifyFleets();
+    }
+
+    // Each scene's variants are measured in rotating order so drift affects them alike.
+    std::printf("row,revision,build,scene,variant,items,draws,redundant_pipeline_binds,run,iteration,"
+                "geometry_ms,prepare_ms,record_ms,cpu_ms,frame_ms\n");
+    auto measure = [&](const std::string &scene, unsigned items, const std::vector<std::string> &variants,
+                       const std::function<Sample(unsigned variant, unsigned iteration)> &render) {
+        std::vector<std::vector<double>> cpu(variants.size());
         for (unsigned run = 0; run < kRuns; ++run)
             for (unsigned iteration = 0; iteration < kWarmup + kMeasured; ++iteration)
-                for (unsigned k = 0; k < std::size(kVariants); ++k)
+                for (unsigned k = 0; k < variants.size(); ++k)
                 {
-                    const unsigned v = (k + iteration) % std::size(kVariants);  // rotate the order
-                    const Sample s = frame(count, kVariants[v]);
+                    const unsigned v = (k + iteration) % variants.size();
+                    const Sample s = render(v, iteration);
                     if (iteration < kWarmup) continue;
                     const double sum = s.geometry + s.prepare + s.record;
                     cpu[v].push_back(sum);
-                    std::printf("sample,%s,%s,points2px,%s,%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f\n", revision.c_str(),
-                                flags, kVariants[v].name, count, s.draws, run, iteration - kWarmup, s.geometry,
-                                s.prepare, s.record, sum, s.frame);
+                    std::printf("sample,%s,%s,%s,%s,%u,%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%.4f\n", revision.c_str(), flags,
+                                scene.c_str(), variants[v].c_str(), items, s.draws, s.redundantPipelines, run,
+                                iteration - kWarmup, s.geometry, s.prepare, s.record, sum, s.frame);
                 }
-        for (unsigned v = 0; v < std::size(kVariants); ++v)
+        for (unsigned v = 0; v < variants.size(); ++v)
         {
             require(cpu[v].size() == kRuns * kMeasured, "missing samples");
-            std::printf("summary,%s,%s,points2px,%s,%u,,,,,,,median=%.4f,p95=%.4f\n", revision.c_str(), flags,
-                        kVariants[v].name, count, median(cpu[v]), percentile95(cpu[v]));
+            std::printf("summary,%s,%s,%s,%s,%u,,,,,,,,median=%.4f,p95=%.4f\n", revision.c_str(), flags, scene.c_str(),
+                        variants[v].c_str(), items, median(cpu[v]), percentile95(cpu[v]));
         }
+    };
+    if (points)
+    {
+        std::vector<std::string> names;
+        for (const auto &variant : kVariants) names.push_back(variant.name);
+        for (unsigned count : kCounts)
+            measure("points2px", count, names, [count](unsigned v, unsigned) { return frame(count, kVariants[v]); });
     }
+    if (fleets)
+        for (unsigned ships : kFleets)
+            for (bool moving : {false, true})
+                measure(std::string("fleet_") + (moving ? "moving" : "fixed"), ships, {"cache_off", "cache_on"},
+                        [ships, moving](unsigned v, unsigned iteration) {
+                            hwvulkan::bindingCache = v == 1;
+                            return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f);
+                        });
     hwvulkan::shutdown();
     require(hwvulkan::validationErrors == 0, "Vulkan validation errors");
     return 0;

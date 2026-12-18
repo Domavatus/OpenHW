@@ -40,6 +40,9 @@ struct FrameStats{
     unsigned long long streamedBytes=0,imageUploadBytes=0;
 };
 FrameStats lastFrameStats();
+// Within one raster pass, skip re-binding an unchanged pipeline, vertex or index
+// buffer, viewport or scissor. On unless HW_VULKAN_BIND_CACHE=0; tests may toggle it.
+extern bool bindingCache;
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);

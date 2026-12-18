@@ -675,6 +675,7 @@ bool requestFrameCapture(HWModernFrameCapture callback,void *user) {
 }
 static double elapsedMs(std::chrono::steady_clock::time_point from){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();}
 FrameStats lastFrameStats(){return nativeLastFrameStats;}
+bool bindingCache=[]{const char*v=std::getenv("HW_VULKAN_BIND_CACHE");return !v||v[0]!='0';}();
 // With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
 void reportFrameStats() {
     static FrameStats sum;static double recordMax=0,gpuMax=0;static unsigned frames=0;static auto since=std::chrono::steady_clock::now();if(!nativeStatsEnabled)return;
@@ -711,22 +712,30 @@ bool present() try {
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(f.commands,&begin),"begin frame commands");
     if(f.timestamps){vkCmdResetQueryPool(f.commands,f.timestamps,0,kGpuMarks);f.timed=true;}
     markGpu(0);recordRays(f.commands);markGpu(1);recordRasterShadows(f.commands,f);markGpu(2);
-    VkRenderPassBeginInfo pass{};beginRaster(f.commands,pass);VkPipeline boundPipeline{};
+    VkRenderPassBeginInfo pass{};beginRaster(f.commands,pass);
+    // Bound state cached for this pass; forgotten at snapshots (which may end the
+    // pass) and around clears and custom background draws.
+    VkPipeline boundPipeline{};bool buffersBound=false,indicesBound=false,viewportBound=false,scissorBound=false;VkViewport boundViewport{};VkRect2D boundScissor{};
+    auto forgetBindings=[&]{boundPipeline={};buffersBound=indicesBound=viewportBound=scissorBound=false;};
     auto &stats=nativeFrameStats;stats.streamedBytes=gFrameVertices.size()*sizeof(RasterVertex)+gFrameIndices.size()*4+gCommands.size()*uniformLayout.stride;
     for(size_t i=0;i<gCommands.size();++i){const auto&c=gCommands[i];captureSnapshot(f.commands,pass,i);
+        if(c.type==RasterCommand::Clear||std::find(std::begin(gSnapshots),std::end(gSnapshots),i)!=std::end(gSnapshots))forgetBindings();
         if(c.type==RasterCommand::Clear){VkClearAttachment clear[2]{};unsigned count=0;if(c.clearMask&GL_COLOR_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;memcpy(clear[count].clearValue.color.float32,c.clearColor,16);++count;}if(c.clearMask&GL_DEPTH_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;clear[count++].clearValue.depthStencil.depth=c.clearDepth;}VkClearRect rect{{{0,0},extent},0,1};if(count)vkCmdClearAttachments(f.commands,count,clear,1,&rect);if((c.clearMask&GL_DEPTH_BUFFER_BIT)&&i<gSnapshots[HW_LEGACY_RASTER_WORLD])clearNativeEffectGuides(f.commands);continue;}
-        if(c.type==RasterCommand::BackgroundMesh){recordBackground(f,c);continue;}
+        if(c.type==RasterCommand::BackgroundMesh){recordBackground(f,c);forgetBindings();continue;}
         const bool sky=c.type==RasterCommand::MissionSky;
         const bool effects=gFrameGenerationGuidesEnabled&&isEffectGuideDraw(c,i,std::min(gSnapshots[HW_LEGACY_RASTER_WORLD],gCommands.size()));
         const unsigned guide=effects?(gTrackEngineGlow&&c.glowMotionValid&&!hwlegacyd3d12::missionCaster(c)?2u:1u):0u;
         auto descriptors=rasterDescriptors(c,i,f);
-        const VkPipeline drawPipeline=pipeline(c,sky,false,guide);++stats.draws;++stats.pipelineBinds;stats.redundantPipelineBinds+=drawPipeline==boundPipeline;boundPipeline=drawPipeline;
-        bindRasterDescriptors(f.commands,descriptors,i,false);vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,drawPipeline);
+        const VkPipeline drawPipeline=pipeline(c,sky,false,guide);++stats.draws;
+        bindRasterDescriptors(f.commands,descriptors,i,false);
+        if(drawPipeline!=boundPipeline||!bindingCache){++stats.pipelineBinds;stats.redundantPipelineBinds+=drawPipeline==boundPipeline;vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,drawPipeline);boundPipeline=drawPipeline;}
         // The raster target keeps GL's bottom-up row order until the composite
         // pass, so GL's lower-left viewport and scissor origins apply directly.
-        VkViewport viewport{float(c.state.viewport[0]),float(c.state.viewport[1]),float(c.state.viewport[2]),float(c.state.viewport[3]),0,1};vkCmdSetViewport(f.commands,0,1,&viewport);
-        int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};vkCmdSetScissor(f.commands,0,1,&scissor);
-        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);if(c.indexCount){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
+        VkViewport viewport{float(c.state.viewport[0]),float(c.state.viewport[1]),float(c.state.viewport[2]),float(c.state.viewport[3]),0,1};
+        if(!bindingCache||!viewportBound||memcmp(&viewport,&boundViewport,sizeof viewport)){vkCmdSetViewport(f.commands,0,1,&viewport);boundViewport=viewport;viewportBound=true;}
+        int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};
+        if(!bindingCache||!scissorBound||memcmp(&scissor,&boundScissor,sizeof scissor)){vkCmdSetScissor(f.commands,0,1,&scissor);boundScissor=scissor;scissorBound=true;}
+        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;if(!bindingCache||!buffersBound){++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);buffersBound=true;}if(c.indexCount){if(!bindingCache||!indicesBound){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);indicesBound=true;}vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
     }
     captureSnapshot(f.commands,pass,gCommands.size());stats.recordMs=elapsedMs(recordStart);nativeLastFrameStats=stats;stats={};
     vkCmdEndRenderPass(f.commands);markGpu(3);recordComposite(f.commands,imageIndex);markGpu(8);
