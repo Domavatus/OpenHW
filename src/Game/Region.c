@@ -909,6 +909,8 @@ udword regRegionProcess(regionhandle reg, udword mask)
     return(returnMask);
 }
 
+udword regProcessPasses = 0;       //how many times the region tree has seen the mouse
+
 /*-----------------------------------------------------------------------------
     Name        : regProcessTask
     Description : Task function to act as region processor kernel.
@@ -950,6 +952,7 @@ DEFINE_TASK(regProcessTask)
         }
         regProcessingRegions = TRUE;
         regRegionProcess(&regRootRegion, 0xffffffff);
+        regProcessPasses++;
         regProcessingRegions = FALSE;
 
         taskYield(0);

@@ -12,7 +12,13 @@
 static Uint32 mouseConfinedWindow;
 void mouseRefreshWindowConfinement(void)
 {
-    mouseWindowConfinementUpdate(&mouseConfinedWindow,SDL_GetKeyboardFocus());
+    SDL_Window *focused=SDL_GetKeyboardFocus();
+#ifdef HW_LINUX
+    /* A desktop window must let the pointer leave; camera drags use relative
+       mode, which holds the pointer on its own. */
+    if(focused && !(SDL_GetWindowFlags(focused)&SDL_WINDOW_FULLSCREEN)) focused=NULL;
+#endif
+    mouseWindowConfinementUpdate(&mouseConfinedWindow,focused);
 }
 void mouseReleaseWindowConfinement(void)
 {

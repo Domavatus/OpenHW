@@ -2035,6 +2035,49 @@ udword keyLanguageTranslate(udword wParam)
     return mainLayoutKey(wParam);
 }
 
+#ifdef HW_LINUX
+/* The interface looks at the buttons once per frame, so a touchpad tap whose
+   press and release arrive together would never be seen. A release waits until
+   the regions were processed twice: once to enter, once to press. */
+extern udword regProcessPasses;
+static struct { bool32 pending; udword pressedAt; } mainMouseRelease[3];
+
+static void mainMouseButtonUp(sdword button)
+{
+    static const udword keys[3][2] = {
+        {LMOUSE_BUTTON, LMOUSE_DOUBLE}, {MMOUSE_BUTTON, MMOUSE_DOUBLE}, {RMOUSE_BUTTON, RMOUSE_DOUBLE}};
+    mainMouseRelease[button].pending = FALSE;
+    keyPressUp(keys[button][0]);
+    keyPressUp(keys[button][1]);
+}
+
+static void mainMousePressed(Uint8 button)
+{
+    if (button < SDL_BUTTON_LEFT || button > SDL_BUTTON_RIGHT) return;
+    button -= SDL_BUTTON_LEFT;
+    if (mainMouseRelease[button].pending) mainMouseButtonUp(button);
+    mainMouseRelease[button].pressedAt = regProcessPasses;
+}
+
+static bool32 mainMouseReleaseDefer(Uint8 button)
+{
+    if (button < SDL_BUTTON_LEFT || button > SDL_BUTTON_RIGHT) return FALSE;
+    button -= SDL_BUTTON_LEFT;
+    if (regProcessPasses - mainMouseRelease[button].pressedAt >= 2) return FALSE;
+    mainMouseRelease[button].pending = TRUE;
+    return TRUE;
+}
+
+static void mainMouseReleaseFlush(void)
+{
+    sdword button;
+    for (button = 0; button < 3; button++)
+        if (mainMouseRelease[button].pending &&
+            regProcessPasses - mainMouseRelease[button].pressedAt >= 2)
+            mainMouseButtonUp(button);
+}
+#endif
+
 /*-----------------------------------------------------------------------------
     Name        : HandleEvent
     Description : SDL event handling for the application
@@ -2220,6 +2263,9 @@ void HandleEvent(SDL_Event const* pEvent) {
             {
                 Uint32 curr_time = SDL_GetTicks();
 
+#ifdef HW_LINUX
+                mainMousePressed(pEvent->button.button);
+#endif
                 switch (pEvent->button.button)
                 {
                     case SDL_BUTTON_LEFT:
@@ -2284,6 +2330,9 @@ void HandleEvent(SDL_Event const* pEvent) {
         case SDL_MOUSEBUTTONUP:
             if (!mouseDisabled)
             {
+#ifdef HW_LINUX
+                if (mainMouseReleaseDefer(pEvent->button.button)) break;
+#endif
                 switch (pEvent->button.button)
                 {
                     case SDL_BUTTON_LEFT:
@@ -2811,6 +2860,9 @@ int main (int argc, char* argv[])
 
 #ifdef _WIN32
             hwModernBenchmarkCpuBegin(0);
+#endif
+#ifdef HW_LINUX
+            mainMouseReleaseFlush();
 #endif
             hwOnlineGamePump();
             utyTasksDispatch(); // execute all tasks
