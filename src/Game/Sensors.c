@@ -3605,8 +3605,8 @@ udword smViewportProcess(regionhandle region, sdword ID, udword event, udword da
                             }
                         }
                     }
-                    else if (smTutorialFocusCloses() && !keyIsHit(SHIFTKEY) &&
-                             piePointSpecMode != PSM_Waiting)
+                    else if (smTutorialFocusCloses() && !tutEnable.bBandSelect &&
+                             !keyIsHit(SHIFTKEY) && piePointSpecMode != PSM_Waiting)
                     {
                         /* Tutorial: a box around own ships focuses them and
                            leaves Sensors, like the click above. */

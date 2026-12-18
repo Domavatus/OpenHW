@@ -4986,7 +4986,7 @@ FSM Tutorial10
             TutSetTextDisplayBoxGame(20, 20, 300, 50);
             TutShowText(LSTRING_SMPractice);
             SpeechEvent(TUT_SMPractice,0);
-            TutEnableFlags("SensorsManager,SensorsClose,ContextMenus,TaskbarOpen,TaskbarClose,Focus,Move,MoveIssue");
+            TutEnableFlags("SensorsManager,SensorsClose,ContextMenus,TaskbarOpen,TaskbarClose,Focus,Move,MoveIssue,ClickSelect,BandSelect");
             TutShowBackButton();
             TutShowNextButton();
         ENDINIT
