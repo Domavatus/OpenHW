@@ -45,6 +45,15 @@ and the same game data. `openhw --dedicated-worker` also runs natively; with
 `OpenHW-HW1.obig`. See `server/README.md` for the gateway.
 
 `OPENHW_MULTIPLAYER_URL=http://127.0.0.1:8767/multiplayer/v1` selects a local
-server. **Matches between Windows and Linux are not verified.** The simulation
-uses each platform's own math and sorting functions, which may give different
-results and stop a match with a simulation mismatch.
+server.
+
+Every computer calculates the whole battle, so results must be bit-identical.
+`src/Game/Deterministic.h` therefore replaces the C library's math and sorting
+in the game code. `server/probe_cross_platform.py` compares two builds; a GCC
+Linux build and a Clang Windows build (run in Wine, without a renderer) gave
+identical ship states in AI battles of up to 57,600 frames (30 minutes).
+
+Not verified: the regular MSVC build, a real Windows computer, matches with the
+official server (which accepts only its own source revision), and players using
+data imported from Homeworld Remastered together with players using the
+original `Homeworld.big`.

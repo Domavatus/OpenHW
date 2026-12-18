@@ -564,6 +564,8 @@ file(GLOB_RECURSE OH_ID_SOURCES CONFIGURE_DEPENDS RELATIVE "${HW_SOURCE_DIR}"
     "${HW_SOURCE_DIR}/src/SDL/*.c" "${HW_SOURCE_DIR}/src/SDL/*.h" "${HW_SOURCE_DIR}/src/SDL/*.inc"
     "${HW_SOURCE_DIR}/src/Modern/*.c" "${HW_SOURCE_DIR}/src/Modern/*.h" "${HW_SOURCE_DIR}/src/Modern/*.cpp" "${HW_SOURCE_DIR}/src/Modern/*.inc"
     "${HW_SOURCE_DIR}/src/Network/*.c" "${HW_SOURCE_DIR}/src/Network/*.h" "${HW_SOURCE_DIR}/src/Network/*.cpp")
+file(GLOB OH_MATH_SOURCES CONFIGURE_DEPENDS RELATIVE "${HW_SOURCE_DIR}" "${HW_SOURCE_DIR}/src/ThirdParty/musl-math/*.[ch]")
+list(APPEND OH_ID_SOURCES ${OH_MATH_SOURCES})
 list(SORT OH_ID_SOURCES)
 set(OH_ID_TEXT "OpenHW dedicated protocol 1\n")
 foreach(OH_ID_SOURCE IN LISTS OH_ID_SOURCES)
@@ -574,6 +576,23 @@ endforeach()
 string(SHA256 OH_ID_HASH "${OH_ID_TEXT}")
 file(WRITE "${HW_GENERATED_DIR}/Game/OnlineBuild.h" "#define OH_BUILD_FINGERPRINT \"${OH_ID_HASH}\"\n")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/server-fingerprint.txt" "${OH_ID_HASH}\n")
+
+# Every participant of an online match must compute the same results, so the
+# game uses its own math and sorting on all platforms. See Deterministic.h.
+file(GLOB HW_MATH_SOURCES CONFIGURE_DEPENDS "${HW_SOURCE_DIR}/src/ThirdParty/musl-math/*.c")
+add_library(hw_math STATIC ${HW_MATH_SOURCES})
+set_target_properties(hw_math PROPERTIES C_STANDARD 11)
+if(MSVC)
+    target_compile_options(hw_math PRIVATE /fp:precise /W0)
+    target_compile_options(homeworld PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:/FI${HW_SOURCE_DIR}/src/Game/Deterministic.h>")
+else()
+    target_compile_options(hw_math PRIVATE -ffp-contract=off -fno-fast-math -w)
+    target_compile_options(homeworld PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:SHELL:-include ${HW_SOURCE_DIR}/src/Game/Deterministic.h>")
+endif()
+target_link_libraries(homeworld PRIVATE hw_math)
+
 if(MSVC)
     # Legacy warning suppressions must not hide missing pointer-returning
     # declarations or argument truncation in the new network boundary.

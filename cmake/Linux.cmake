@@ -200,7 +200,8 @@ file(GLOB_RECURSE OH_ID_SOURCES CONFIGURE_DEPENDS RELATIVE "${HW_SOURCE_DIR}"
     "${HW_SOURCE_DIR}/src/Ships/*.[ch]" "${HW_SOURCE_DIR}/src/Ships/*.inc"
     "${HW_SOURCE_DIR}/src/SDL/*.[ch]" "${HW_SOURCE_DIR}/src/SDL/*.inc"
     "${HW_SOURCE_DIR}/src/Modern/*.[ch]" "${HW_SOURCE_DIR}/src/Modern/*.cpp" "${HW_SOURCE_DIR}/src/Modern/*.inc"
-    "${HW_SOURCE_DIR}/src/Network/*.[ch]" "${HW_SOURCE_DIR}/src/Network/*.cpp")
+    "${HW_SOURCE_DIR}/src/Network/*.[ch]" "${HW_SOURCE_DIR}/src/Network/*.cpp"
+    "${HW_SOURCE_DIR}/src/ThirdParty/musl-math/*.[ch]")
 list(SORT OH_ID_SOURCES)
 set(OH_ID_TEXT "OpenHW dedicated protocol 1\n")
 foreach(OH_ID_SOURCE IN LISTS OH_ID_SOURCES)
@@ -260,7 +261,15 @@ add_executable(homeworld
     "${HW_SOURCE_DIR}/src/ThirdParty/LZSS/LZSS.c"
     ${HW_ENGINE_CXX} ${HW_LINUX_SOURCES} ${HW_MISSION_SOURCES} "${HW_WRAPPED_FUNCTIONS}")
 set_target_properties(homeworld PROPERTIES OUTPUT_NAME openhw)
-target_link_libraries(homeworld PRIVATE hw_renderer OpenSSL::SSL OpenSSL::Crypto)
+# Every participant of an online match must compute the same results, so the
+# game uses its own math and sorting on all platforms. See Deterministic.h.
+file(GLOB HW_MATH_SOURCES CONFIGURE_DEPENDS "${HW_SOURCE_DIR}/src/ThirdParty/musl-math/*.c")
+add_library(hw_math STATIC ${HW_MATH_SOURCES})
+set_target_properties(hw_math PROPERTIES C_STANDARD 11)
+target_compile_options(hw_math PRIVATE -ffp-contract=off -fno-fast-math -w)
+target_compile_options(homeworld PRIVATE
+    "$<$<COMPILE_LANGUAGE:C>:SHELL:-include ${HW_SOURCE_DIR}/src/Game/Deterministic.h>")
+target_link_libraries(homeworld PRIVATE hw_math hw_renderer OpenSSL::SSL OpenSSL::Crypto)
 target_link_options(homeworld PRIVATE -rdynamic)
 # Presentation assets are resolved beside the executable.
 foreach(_assets UI Missions Planets Cursors Asteroids R1)

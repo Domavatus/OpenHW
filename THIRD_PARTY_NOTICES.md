@@ -25,6 +25,11 @@ included from HWCR 2.2.2. OpenHW ships the selected models, animations and
 converted material files. Cataclysm campaign data comes from the player's
 own installation.
 
+## musl math functions
+
+`src/ThirdParty/musl-math` contains math functions from musl 1.2.5 under the MIT
+license; see `COPYRIGHT` there. They are compiled into the game on every platform.
+
 ## SDL2 and SDL2_net
 
 SDL2 and SDL2_net are used for platform, input, audio, and optional networking

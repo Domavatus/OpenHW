@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <filesystem>
 #include <fstream>
 
 extern "C" void fileHomeworldDataPathSet(char *path);
@@ -258,10 +259,10 @@ void prepareLocalAssetImport(const std::wstring &root, const std::wstring &logs)
 
     // The importer atomically publishes this UTF-8 pointer only after validating
     // all generated outputs. Never let it redirect the engine outside its cache.
-    std::ifstream statusFile(cache + L"\\status.json", std::ios::binary);
+    std::ifstream statusFile(std::filesystem::path(cache + L"\\status.json"), std::ios::binary);
     std::string status((std::istreambuf_iterator<char>(statusFile)), std::istreambuf_iterator<char>());
     if (status.find("\"status\": \"not-installed\"") != std::string::npos) return;
-    std::ifstream pointer(cache + L"\\active-root.txt", std::ios::binary);
+    std::ifstream pointer(std::filesystem::path(cache + L"\\active-root.txt"), std::ios::binary);
     std::string encoded((std::istreambuf_iterator<char>(pointer)), std::istreambuf_iterator<char>());
     if (encoded.empty() || encoded.size() > 32000 || encoded.find('\0') != std::string::npos) return;
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, encoded.data(),
