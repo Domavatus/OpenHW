@@ -5983,6 +5983,8 @@ void modernUIPrepareScreen(fescreen *screen)
     }
 
     if (kind == MUI_SCREEN_GAMEPLAY && !muiManagerScreen(screen->name)) return;
+    /* Lesson text and pointers address the centered 640x480 FIB canvas. */
+    if (muiManagerScreen(screen->name) && !mdManagerDockEnabled()) return;
     layout = muiScreenLayout(kind);
     if (kind == MUI_SCREEN_MULTIPLAYER)
     {
@@ -10410,6 +10412,12 @@ void modernUIDrawBase(regionhandle region)
         const char *managerTitle = "MANAGER";
         muiDrawArtworkInRect(muiArtworkForScreen(screen->name), &region->rect);
         muiFill(&region->rect, colRGBA(10, 18, 24, 222));
+        /* The tutorial's original layout carries its own title. */
+        if (!mdManagerDockEnabled())
+        {
+            primRectOutline2(&region->rect, 1, muiLineSoft);
+            return;
+        }
         if (muiNameIs(screen->name, "Construction_manager"))
         {
             division = "FLEET PRODUCTION";
@@ -10565,6 +10573,11 @@ void modernUIDrawButton(regionhandle region, bool32 checked, bool32 roundControl
         else if (strcmp(name, "CSM_Build") == 0) label = "BUILD";
         else if (strcmp(name, "CSM_Research") == 0) label = "RESEARCH";
         else if (strcmp(name, "CSM_Launch") == 0) label = "LAUNCH";
+        /* The tutorial keeps the original static captions of its managers. */
+        if (!mdManagerDockEnabled() &&
+            (strncmp(name, "CM_", 3) == 0 || strncmp(name, "RM_", 3) == 0 ||
+             strncmp(name, "LM_", 3) == 0))
+            label = NULL;
         if (label != NULL)
         {
             muiEnsureFonts();

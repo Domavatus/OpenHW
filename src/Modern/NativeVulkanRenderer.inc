@@ -680,8 +680,10 @@ bool present() try {
         const unsigned guide=effects?(gTrackEngineGlow&&c.glowMotionValid&&!hwlegacyd3d12::missionCaster(c)?2u:1u):0u;
         auto descriptors=rasterDescriptors(c,i,f);
         bindRasterDescriptors(f.commands,descriptors,i,false);vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(c,sky,false,guide));
-        VkViewport viewport{float(c.state.viewport[0]),float(int(extent.height)-c.state.viewport[1]-c.state.viewport[3]),float(c.state.viewport[2]),float(c.state.viewport[3]),0,1};vkCmdSetViewport(f.commands,0,1,&viewport);
-        int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(int(extent.height)-c.state.scissorBox[1]-c.state.scissorBox[3],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(int(extent.height)-c.state.scissorBox[1],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};vkCmdSetScissor(f.commands,0,1,&scissor);
+        // The raster target keeps GL's bottom-up row order until the composite
+        // pass, so GL's lower-left viewport and scissor origins apply directly.
+        VkViewport viewport{float(c.state.viewport[0]),float(c.state.viewport[1]),float(c.state.viewport[2]),float(c.state.viewport[3]),0,1};vkCmdSetViewport(f.commands,0,1,&viewport);
+        int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};vkCmdSetScissor(f.commands,0,1,&scissor);
         if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);if(c.indexCount){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
     }
     captureSnapshot(f.commands,pass,gCommands.size());

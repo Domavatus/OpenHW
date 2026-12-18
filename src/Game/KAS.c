@@ -1351,6 +1351,13 @@ void kasSave(void)
     timTimerSave();
 }
 
+/* The tutorial is not part of the campaign sequence, so the current campaign
+   mission stays at mission 1 while the tutorial's own script is running. */
+static MissionEnum kasScriptMission(void)
+{
+    return tutorial == TUTORIAL_ONLY ? MISSION_TUTORIAL : spGetCurrentMission();
+}
+
 void kasLoad(void)
 {
     sdword i;
@@ -1364,7 +1371,7 @@ void kasLoad(void)
     // number (effectively) and singlePlayerGameInfo.currentMission is
     // already doing that perfectly well
     i = LoadInfoNumber();                         // was: CurrentMissionScope
-    CurrentMissionScope = spGetCurrentMission();  // keep sync'd for consistency
+    CurrentMissionScope = kasScriptMission();     // keep sync'd for consistency
 
     LoadStructureOfSizeToAddress(CurrentMissionScopeName, sizeof(CurrentMissionScopeName));
     LoadStructureOfSizeToAddress(CurrentMissionName,      sizeof(CurrentMissionName)     );
@@ -1472,11 +1479,11 @@ sdword kasConvertFuncPtrToOffset(void *func)
         udword func_list_size;
 
         func_list
-            = MissionEnumToFunctionList(spGetCurrentMission());
+            = MissionEnumToFunctionList(kasScriptMission());
             
         func_list_size
             = func_list
-            ? FunctionListSize(spGetCurrentMission())
+            ? FunctionListSize(kasScriptMission())
             : 0;
 
         for (i = 0; i < func_list_size; i++)
@@ -1501,9 +1508,9 @@ void *kasConvertOffsetToFuncPtr(sdword offset)
         udword func_list_size;
 
         func_list =
-            MissionEnumToFunctionList(spGetCurrentMission());
+            MissionEnumToFunctionList(kasScriptMission());
         func_list_size = (func_list
-            ? FunctionListSize(spGetCurrentMission())
+            ? FunctionListSize(kasScriptMission())
             : 0);
 
         return ((udword)offset < func_list_size
