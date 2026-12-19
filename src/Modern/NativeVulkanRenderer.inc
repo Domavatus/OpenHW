@@ -256,16 +256,35 @@ ImagePtr texture(GLuint name) {
 }
 constexpr unsigned kGpuMarks=kGpuPasses+1;
 void markGpu(unsigned mark);  // timestamp after the work recorded so far in this frame
+// An immutable hull run in device-local memory: vertices, then indices at
+// indexOffset. Its GL entry owns it; every frame that draws it holds a reference
+// until that frame's fence, so forgetting a mesh never waits for the GPU.
+// Shutdown releases all of them; a released run is uploaded again on next use.
+uint64_t residentGeometryBytes=0,testGeometryBudget=0; // budget: failure injection for tests
+struct ResidentGeometry {
+    VkBuffer handle{};VkDeviceMemory memory{};VkDeviceSize bytes=0,indexOffset=0;
+    ResidentGeometry()=default;ResidentGeometry(const ResidentGeometry&)=delete;ResidentGeometry&operator=(const ResidentGeometry&)=delete;
+    ~ResidentGeometry(){release();}
+    void release(){if(device){if(handle)vkDestroyBuffer(device,handle,nullptr);if(memory)vkFreeMemory(device,memory,nullptr);}handle={};memory={};residentGeometryBytes-=bytes;bytes=0;}
+};
+std::vector<std::weak_ptr<ResidentGeometry>> residentGeometry;
 struct Frame {
     VkQueryPool timestamps{};bool timed=false;
     VkCommandPool pool{};VkCommandBuffer commands{};VkFence fence{};VkSemaphore acquired{};VkDescriptorPool descriptors{};
     Buffer vertices,indices,constants,readback,backgroundVertices,backgroundConstants;
     std::vector<ImagePtr> imageReferences;
+    std::vector<std::shared_ptr<ResidentGeometry>> geometry,geometryUploads;Buffer geometryStaging;
     std::unordered_set<const Image*> retainedImages;
     std::map<std::pair<std::array<VkImageView,12>,unsigned>,VkDescriptorSet> rasterDescriptors;
     void retain(const ImagePtr &image){if(image&&retainedImages.insert(image.get()).second)imageReferences.push_back(image);}
 };
 Frame frames[3];
+// Vertex and index buffers a draw reads: its resident run, or the frame's stream.
+struct GeometryBinding{VkBuffer vertices{},indices{};VkDeviceSize indexOffset=0;};
+GeometryBinding geometryBinding(const Frame &f,const RasterCommand &c) {
+    if(c.immutableGeometry){const auto &resident=*static_cast<const ResidentGeometry*>(c.immutableGeometry->vulkan.get());return {resident.handle,resident.handle,resident.indexOffset};}
+    return {f.vertices.handle,f.indices.handle,0};
+}
 std::map<std::array<unsigned,8>,VkPipeline> pipelines;
 struct DrawData{unsigned textured,env,alpha,alphaFunction;float alphaReference;unsigned fog;float blend;unsigned raw;float fogColor[4];unsigned normalMap,emissionMap,ormMap;float engineBlend;};
 struct ShadowData{float rows[16];unsigned enabled;float texel,bias,padding;};
@@ -501,6 +520,8 @@ void shutdown() {
     ready=false;opened=false;if(!device){shutdownVendorRuntimes();if(instance){if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);vkDestroyInstance(instance,nullptr);}instance={};surface={};debugMessenger={};return;}
     vkDeviceWaitIdle(device);shutdownRays();textures.clear();materials.clear();aliases.clear();sharedMaterialImages.clear();white.reset();destroySwapchain();releaseNativeReconstruction();shutdownComposite();shutdownRasterLighting();
     shutdownBackgrounds();shutdownNativeEffectGuides();shutdownVendorRuntimes();
+    for(auto &f:frames){f.geometry.clear();f.geometryUploads.clear();f.geometryStaging.reset();}
+    for(auto &weak:residentGeometry)if(auto resident=weak.lock())resident->release();residentGeometry.clear();
     for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.timestamps)vkDestroyQueryPool(device,f.timestamps,nullptr);f.timestamps={};f.timed=false;f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
     for(auto module:{vertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
     for(auto &sample:rasterSamplers){if(sample)vkDestroySampler(device,sample,nullptr);sample={};}
@@ -657,7 +678,7 @@ void beginFrame(unsigned w,unsigned h) {
     nativePendingReconstruction=false;
     if(!ready||opened||!w||!h)return;
     try{if(recreate||w!=extent.width||h!=extent.height)if(!createSwapchain(w,h))return;
-        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");readGpuTimes(f);f.imageReferences.clear();f.retainedImages.clear();
+        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");readGpuTimes(f);f.imageReferences.clear();f.retainedImages.clear();f.geometry.clear();
         for(auto it=textures.begin();it!=textures.end();)if(!gTextures.count(it->first))it=textures.erase(it);else ++it;
         check(vkResetCommandPool(device,f.pool,0),"reset frame commands");check(vkResetDescriptorPool(device,f.descriptors,0),"reset descriptors");f.rasterDescriptors.clear();
         rayScene=nullptr;compositeScene=nullptr;rasterLightsConfigured=false;
@@ -676,16 +697,72 @@ bool requestFrameCapture(HWModernFrameCapture callback,void *user) {
 static double elapsedMs(std::chrono::steady_clock::time_point from){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();}
 FrameStats lastFrameStats(){return nativeLastFrameStats;}
 bool bindingCache=[]{const char*v=std::getenv("HW_VULKAN_BIND_CACHE");return !v||v[0]!='0';}();
+bool persistentGeometry=[]{const char*v=std::getenv("HW_VULKAN_PERSISTENT_GEOMETRY");return !v||v[0]!='0';}();
 // With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
+// Gives each immutable run drawn this frame a device-local buffer, created on
+// first use, and holds it for the frame. A run refused device memory is appended
+// to this frame's streamed vertices and indices instead.
+std::shared_ptr<ResidentGeometry> createResidentGeometry(VkDeviceSize vertexBytes,VkDeviceSize indexBytes) {
+    auto result=std::make_shared<ResidentGeometry>();result->indexOffset=(vertexBytes+255)&~VkDeviceSize(255);
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};info.size=result->indexOffset+indexBytes;
+    info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    check(vkCreateBuffer(device,&info,nullptr,&result->handle),"create resident geometry");
+    VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,result->handle,&requirements);
+    if(testGeometryBudget&&residentGeometryBytes+requirements.size>testGeometryBudget)return {};
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};allocation.allocationSize=requirements.size;
+    allocation.memoryTypeIndex=memoryType(requirements.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if(vkAllocateMemory(device,&allocation,nullptr,&result->memory)!=VK_SUCCESS)return {};
+    check(vkBindBufferMemory(device,result->handle,result->memory,0),"bind resident geometry");
+    result->bytes=requirements.size;residentGeometryBytes+=result->bytes;
+    if(residentGeometry.size()>=64&&!(residentGeometry.size()&(residentGeometry.size()-1)))
+        residentGeometry.erase(std::remove_if(residentGeometry.begin(),residentGeometry.end(),[](const auto &weak){return weak.expired();}),residentGeometry.end());
+    residentGeometry.push_back(result);return result;
+}
+void prepareResidentGeometry(Frame &f) {
+    static_assert(sizeof(hwmodern::PersistentRasterVertex)==sizeof(RasterVertex),"Resident and streamed vertices share one layout");
+    auto &stats=nativeFrameStats;VkDeviceSize staging=0;f.geometryUploads.clear();
+    for(auto &c:gCommands){
+        if(!c.immutableGeometry)continue;auto &entry=*c.immutableGeometry;const auto &data=entry.data;
+        auto resident=std::static_pointer_cast<ResidentGeometry>(entry.vulkan);
+        if(!resident||!resident->handle){
+            resident=createResidentGeometry(data.vertices.size()*sizeof(RasterVertex),data.indices.size()*4);
+            if(resident){entry.vulkan=resident;f.geometryUploads.push_back(resident);staging+=resident->indexOffset+data.indices.size()*4;++stats.geometryUploads;}
+        }
+        if(resident){if(f.geometry.empty()||f.geometry.back()!=resident)f.geometry.push_back(resident);continue;}
+        c.firstVertex=gFrameVertices.size();c.firstIndex=gFrameIndices.size();++stats.geometryStreamed;
+        const auto *vertices=reinterpret_cast<const RasterVertex*>(data.vertices.data());
+        gFrameVertices.insert(gFrameVertices.end(),vertices,vertices+data.vertices.size());
+        gFrameIndices.insert(gFrameIndices.end(),data.indices.begin(),data.indices.end());c.immutableGeometry.reset();
+    }
+    if(!staging)return;f.geometryStaging.reserve(staging,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    stats.geometryUploadBytes+=staging;
+}
+// Copies this frame's first-use runs from staging before any pass reads them.
+void recordGeometryUploads(VkCommandBuffer commands,Frame &f) {
+    if(f.geometryUploads.empty())return;
+    std::unordered_map<const void*,const ImmutableRasterGeometry*> sources;
+    for(const auto &c:gCommands)if(c.immutableGeometry)sources.emplace(c.immutableGeometry->vulkan.get(),c.immutableGeometry.get());
+    VkDeviceSize offset=0;auto *bytes=static_cast<char*>(f.geometryStaging.mapped);
+    for(const auto &resident:f.geometryUploads){
+        const auto &data=sources.at(resident.get())->data;const VkDeviceSize size=resident->indexOffset+data.indices.size()*4;
+        memcpy(bytes+offset,data.vertices.data(),data.vertices.size()*sizeof(RasterVertex));
+        memcpy(bytes+offset+resident->indexOffset,data.indices.data(),data.indices.size()*4);
+        VkBufferCopy copy{offset,0,size};vkCmdCopyBuffer(commands,f.geometryStaging.handle,resident->handle,1,&copy);offset+=size;
+    }
+    VkMemoryBarrier visible{VK_STRUCTURE_TYPE_MEMORY_BARRIER};visible.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;visible.dstAccessMask=VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT|VK_ACCESS_INDEX_READ_BIT;
+    vkCmdPipelineBarrier(commands,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,1,&visible,0,nullptr,0,nullptr);
+    f.geometryUploads.clear();
+}
 void reportFrameStats() {
     static FrameStats sum;static double recordMax=0,gpuMax=0;static unsigned frames=0;static auto since=std::chrono::steady_clock::now();if(!nativeStatsEnabled)return;
     const auto &s=nativeLastFrameStats;sum.prepareMs+=s.prepareMs;sum.recordMs+=s.recordMs;recordMax=std::max(recordMax,s.recordMs);
     double gpu=0;for(unsigned i=0;i<kGpuPasses;++i){sum.gpuMs[i]+=s.gpuMs[i];gpu+=s.gpuMs[i];}gpuMax=std::max(gpuMax,gpu);
     sum.draws+=s.draws;sum.redundantPipelineBinds+=s.redundantPipelineBinds;sum.vertexBufferBinds+=s.vertexBufferBinds;
     sum.streamedBytes+=s.streamedBytes;sum.imageUploads+=s.imageUploads;sum.imageUploadBytes+=s.imageUploadBytes;sum.idleWaits+=s.idleWaits;
+    sum.geometryUploads+=s.geometryUploads;sum.geometryStreamed+=s.geometryStreamed;sum.geometryUploadBytes+=s.geometryUploadBytes;
     if(++frames<120)return;const double n=frames,seconds=elapsedMs(since)/1000;since=std::chrono::steady_clock::now();
-    std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
-        frames,seconds,sum.draws/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.idleWaits,gpuMax);
+    std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu geometry_uploads=%u geometry_upload_kib=%llu geometry_streamed=%u resident_geometry_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
+        frames,seconds,sum.draws/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.geometryUploads,sum.geometryUploadBytes/1024,sum.geometryStreamed,s.residentGeometryBytes/1024,sum.idleWaits,gpuMax);
     for(unsigned i=0;i<kGpuPasses;++i)std::fprintf(stderr," %s=%.2f",gpuPassNames[i],sum.gpuMs[i]/n);std::fputc('\n',stderr);
     sum={};recordMax=gpuMax=0;frames=0;
 }
@@ -699,10 +776,11 @@ bool present() try {
     for(const auto &c:gCommands)for(auto identity:{c.state.materialIdentity,c.state.engineIdleMaterial}){
         const auto material=materialImages(identity);f.retain(material.emission);f.retain(material.normal);f.retain(material.orm);}
     reflectionSky=0;for(const auto&c:gCommands)if(c.type==RasterCommand::MissionSky){reflectionSky=c.state.texture;memcpy(lighting.skyRows,c.skyConstants,sizeof(lighting.skyRows));lighting.skyRows[1][3]=environmentStrength;break;}
+    prepareResidentGeometry(f);nativeFrameStats.residentGeometryBytes=residentGeometryBytes;
     prepareComposite();prepareRays();prepareRasterLighting();prepareBackgrounds(f);prepareNativeEffectGuides();
     nativeFrameStats.prepareMs=elapsedMs(prepareStart);
     uint32_t imageIndex=0;auto acquired=nativeAcquireImage(f.acquired,&imageIndex);
-    if(acquired==VK_ERROR_OUT_OF_DATE_KHR){recreate=true;hwglEndFrame();opened=false;return true;}
+    if(acquired==VK_ERROR_OUT_OF_DATE_KHR){for(auto &resident:f.geometryUploads)resident->release();f.geometryUploads.clear();recreate=true;hwglEndFrame();opened=false;return true;}
     if(acquired!=VK_SUBOPTIMAL_KHR)check(acquired,"acquire image");else recreate=true;
     const auto recordStart=std::chrono::steady_clock::now();
     f.vertices.reserve(gFrameVertices.size()*sizeof(RasterVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);f.indices.reserve(gFrameIndices.size()*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
@@ -711,12 +789,12 @@ bool present() try {
     f.constants.reserve(std::max<size_t>(1,gCommands.size()+hwlegacyd3d12::missionShadowBatches.size())*uniformLayout.stride,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(f.commands,&begin),"begin frame commands");
     if(f.timestamps){vkCmdResetQueryPool(f.commands,f.timestamps,0,kGpuMarks);f.timed=true;}
-    markGpu(0);recordRays(f.commands);markGpu(1);recordRasterShadows(f.commands,f);markGpu(2);
+    recordGeometryUploads(f.commands,f);markGpu(0);recordRays(f.commands);markGpu(1);recordRasterShadows(f.commands,f);markGpu(2);
     VkRenderPassBeginInfo pass{};beginRaster(f.commands,pass);
     // Bound state cached for this pass; forgotten at snapshots (which may end the
     // pass) and around clears and custom background draws.
-    VkPipeline boundPipeline{};bool buffersBound=false,indicesBound=false,viewportBound=false,scissorBound=false;VkViewport boundViewport{};VkRect2D boundScissor{};
-    auto forgetBindings=[&]{boundPipeline={};buffersBound=indicesBound=viewportBound=scissorBound=false;};
+    VkPipeline boundPipeline{};GeometryBinding boundGeometry{};bool viewportBound=false,scissorBound=false;VkViewport boundViewport{};VkRect2D boundScissor{};
+    auto forgetBindings=[&]{boundPipeline={};boundGeometry={};viewportBound=scissorBound=false;};
     auto &stats=nativeFrameStats;stats.streamedBytes=gFrameVertices.size()*sizeof(RasterVertex)+gFrameIndices.size()*4+gCommands.size()*uniformLayout.stride;
     for(size_t i=0;i<gCommands.size();++i){const auto&c=gCommands[i];captureSnapshot(f.commands,pass,i);
         if(c.type==RasterCommand::Clear||std::find(std::begin(gSnapshots),std::end(gSnapshots),i)!=std::end(gSnapshots))forgetBindings();
@@ -735,7 +813,9 @@ bool present() try {
         if(!bindingCache||!viewportBound||memcmp(&viewport,&boundViewport,sizeof viewport)){vkCmdSetViewport(f.commands,0,1,&viewport);boundViewport=viewport;viewportBound=true;}
         int left=0,top=0,right=int(extent.width),bottom=int(extent.height);if(c.state.scissor){left=std::clamp(c.state.scissorBox[0],0,right);top=std::clamp(c.state.scissorBox[1],0,bottom);right=std::clamp(c.state.scissorBox[0]+c.state.scissorBox[2],left,right);bottom=std::clamp(c.state.scissorBox[1]+c.state.scissorBox[3],top,bottom);}VkRect2D scissor{{left,top},{unsigned(right-left),unsigned(bottom-top)}};
         if(!bindingCache||!scissorBound||memcmp(&scissor,&boundScissor,sizeof scissor)){vkCmdSetScissor(f.commands,0,1,&scissor);boundScissor=scissor;scissorBound=true;}
-        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{VkDeviceSize offset=0;if(!bindingCache||!buffersBound){++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&f.vertices.handle,&offset);buffersBound=true;}if(c.indexCount){if(!bindingCache||!indicesBound){vkCmdBindIndexBuffer(f.commands,f.indices.handle,0,VK_INDEX_TYPE_UINT32);indicesBound=true;}vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
+        if(sky)vkCmdDraw(f.commands,3,1,0,0);else{const auto geometry=geometryBinding(f,c);VkDeviceSize offset=0;
+            if(!bindingCache||geometry.vertices!=boundGeometry.vertices){++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&geometry.vertices,&offset);boundGeometry.vertices=geometry.vertices;}
+            if(c.indexCount){if(!bindingCache||geometry.indices!=boundGeometry.indices||geometry.indexOffset!=boundGeometry.indexOffset){vkCmdBindIndexBuffer(f.commands,geometry.indices,geometry.indexOffset,VK_INDEX_TYPE_UINT32);boundGeometry.indices=geometry.indices;boundGeometry.indexOffset=geometry.indexOffset;}vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
     }
     captureSnapshot(f.commands,pass,gCommands.size());stats.recordMs=elapsedMs(recordStart);nativeLastFrameStats=stats;stats={};
     vkCmdEndRenderPass(f.commands);markGpu(3);recordComposite(f.commands,imageIndex);markGpu(8);

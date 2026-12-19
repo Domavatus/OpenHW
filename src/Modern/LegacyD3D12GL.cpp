@@ -211,6 +211,7 @@ struct ImmutableRasterGeometry {
     float boundsMin[3]={},boundsMax[3]={};
     unsigned long long lastUse=0;
     unsigned long long retainedSequence=~0ull;
+    std::shared_ptr<void> vulkan; // hwvulkan::ResidentGeometry once uploaded
     ~ImmutableRasterGeometry(){gPersistentGeometryCharge-=charge;}
 };
 struct ImmutableRasterStaging {
@@ -3627,8 +3628,12 @@ extern "C" void hwglRegisterImmutableMesh(const HWPersistentMeshSource *source) 
         gImmutableMeshes.emplace(source->identity,std::move(record));
     } catch(const std::bad_alloc &) {} // Immediate path remains authoritative.
 }
+static bool immutableMeshBackend()
+{
+    return !hwlegacyd3d11::active() && (!hwvulkan::active() || hwvulkan::persistentGeometry);
+}
 extern "C" int hwglCanDrawImmutableMesh(const void *identity) {
-    return !hwlegacyd3d11::active() && !hwvulkan::active() && gpuFixedFunctionRuntimeEnabled() &&
+    return immutableMeshBackend() && gpuFixedFunctionRuntimeEnabled() &&
         !g.lighting && g.engineGlowExponent<=0 && gImmutableMeshes.count(identity)!=0;
 }
 extern "C" int hwglSetShipHullDraw(int enable)
@@ -3639,7 +3644,7 @@ extern "C" int hwglSetShipHullDraw(int enable)
     }();
     const bool previous = gShipHullDraw;
     gShipHullDraw = enable && batching && gFrameRecording && g.draw.worldScene &&
-                    !hwlegacyd3d11::active() && !hwvulkan::active() && gpuFixedFunctionRuntimeEnabled();
+                    immutableMeshBackend() && gpuFixedFunctionRuntimeEnabled();
     return previous;
 }
 extern "C" int hwglShipHullDrawActive(void)
@@ -3765,7 +3770,7 @@ static unsigned recordImmutableRun(const HWPersistentMeshSource &source, Immutab
 extern "C" unsigned hwglDrawImmutableMesh(const void *identity, unsigned first,
     unsigned mode, const HWLegacyShadeState *shade)
 {
-    if (hwlegacyd3d11::active() || hwvulkan::active() || !gpuFixedFunctionRuntimeEnabled() ||
+    if (!immutableMeshBackend() || !gpuFixedFunctionRuntimeEnabled() ||
         !canRecordImmutableRun(mode, shade))
         return 0;
     auto found = gImmutableMeshes.find(identity);

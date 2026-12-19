@@ -42,8 +42,12 @@ neither ray tracing, game data nor a display; it renders through
   byte, and a mixed scene (sizes, blending, a translucent quad, matrix changes,
   overlap and clipping) must render identically with batching on and off.
 - `fleet` draws 20 and 200 textured 240-triangle hulls at 640 × 360, four material
-  runs each, issued like `Mesh.c`'s immediate path, with a fixed and a turning camera,
-  each with the replay's binding cache off and on. Both must give identical images.
+  runs each, with a fixed and a turning camera. Variants `cache_off` and `cache_on`
+  issue every vertex like `Mesh.c`'s immediate path with the replay's binding cache
+  off and on, and must give identical images. `resident` records the same hulls from
+  a registered mesh like the game's hull path; it must cover the same pixels (its
+  mission lighting differs, as on D3D12), and its image must not change when device
+  memory is refused or the mesh is forgotten and uploaded again.
 
 The CSV on stdout has a `sample` row per measured frame (three runs of 25 after five
 warm-up frames, variant order rotated) with the scene, variant, `items` (points or
@@ -57,10 +61,18 @@ Within each raster pass the replay skips re-binding an unchanged pipeline, verte
 index buffer, viewport or scissor, and forgets that state at clears, snapshots and
 background draws. `HW_VULKAN_BIND_CACHE=0` binds everything for every draw as before.
 
+Registered hull runs (the game's ship hull path) are drawn from device-local buffers.
+Each run is uploaded once through the frame's staging buffer and belongs to its mesh
+entry; frames that draw it keep it until their fence, so forgetting a mesh never waits
+for the GPU, and shutdown releases all of them. A run refused device memory is
+streamed with the frame's vertices instead. `HW_VULKAN_PERSISTENT_GEOMETRY=0` keeps
+hulls on the immediate path. As on D3D12, these hulls receive mission lighting and
+shadows when ray tracing is off; immediate Vulkan hulls kept their CPU shading.
+
 For profiling the game itself, `HW_VULKAN_STATS=1` prints a `[VulkanFrame]` line to
 stderr for every 120 presented frames: their wall time, mean draws, redundant pipeline
 and vertex-buffer binds, streamed KiB, CPU preparation and recording time, image
-uploads and idle waits, and mean GPU time per pass (rays, shadows, raster, dust volume,
+uploads, hull-run uploads, streamed hull runs and resident hull KiB, idle waits, and mean GPU time per pass (rays, shadows, raster, dust volume,
 god rays, dust screen, reconstruction, final composite, tail) from timestamp queries
 read after the normal frame fence. Without the variable no query pools are created
 and no timestamps are written; with it, the raster benchmark's smallest point frame grows by

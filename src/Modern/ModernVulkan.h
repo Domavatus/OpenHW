@@ -38,11 +38,18 @@ struct FrameStats{
     double prepareMs=0,recordMs=0,gpuMs[kGpuPasses]={};
     unsigned draws=0,pipelineBinds=0,redundantPipelineBinds=0,vertexBufferBinds=0,imageUploads=0,idleWaits=0;
     unsigned long long streamedBytes=0,imageUploadBytes=0;
+    // Immutable hull runs: first-use uploads this frame, runs streamed because
+    // device memory was refused, and bytes resident in device memory.
+    unsigned geometryUploads=0,geometryStreamed=0;
+    unsigned long long geometryUploadBytes=0,residentGeometryBytes=0;
 };
 FrameStats lastFrameStats();
 // Within one raster pass, skip re-binding an unchanged pipeline, vertex or index
 // buffer, viewport or scissor. On unless HW_VULKAN_BIND_CACHE=0; tests may toggle it.
 extern bool bindingCache;
+// Draw registered hull runs from device-resident buffers. On unless
+// HW_VULKAN_PERSISTENT_GEOMETRY=0, which keeps them on the immediate path.
+extern bool persistentGeometry;
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);

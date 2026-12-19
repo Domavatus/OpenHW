@@ -5,6 +5,8 @@
 #include "../src/Modern/LegacyD3D12GL.cpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -224,9 +226,32 @@ void verify(unsigned count, const Variant &variant)
 // --- Fleets: repeated hulls, four materials per hull, a distinct transform per ship.
 constexpr unsigned kFleetWidth = 640, kFleetHeight = 360, kHullRuns = 4, kRunTriangles = 60;
 constexpr unsigned kFleets[] = {20, 200};
-struct HullTriangle { float position[3][3], uv[3][2]; unsigned char shade; };
+struct HullTriangle { float position[3][3], uv[3][2]; };
 std::vector<HullTriangle> gHull;
 GLuint gMaterials[4];
+// The same hull as Mesh.c registers it: a vertex per corner, face normals and a
+// material per polygon, read through HWPersistentMeshSource offsets.
+struct HullVertex { float position[3]; int32_t normal; };
+struct HullPolygon { uint16_t index[3], material; float uv[3][2]; int32_t faceNormal; };
+std::vector<HullVertex> gHullVertices;
+std::vector<HullPolygon> gHullPolygons;
+const float gHullNormal[3] = {0, 0, 1}; // GL's default current normal, as immediate ships get
+
+HWPersistentMeshSource hullSource()
+{
+    HWPersistentMeshSource s{};
+    s.identity = s.polygons = gHullPolygons.data(); s.vertices = gHullVertices.data(); s.normals = gHullNormal;
+    s.vertexCount = unsigned(gHullVertices.size()); s.normalCount = 1; s.polygonCount = unsigned(gHullPolygons.size());
+    s.vertexStride = sizeof(HullVertex); s.normalStride = sizeof gHullNormal; s.polygonStride = sizeof(HullPolygon);
+    s.normalIndexOffset = offsetof(HullVertex, normal); s.faceNormalOffset = offsetof(HullPolygon, faceNormal);
+    s.materialOffset = offsetof(HullPolygon, material);
+    for (unsigned c = 0; c < 3; ++c)
+    {
+        s.indexOffset[c] = unsigned(offsetof(HullPolygon, index) + c * sizeof(uint16_t));
+        s.uvOffset[c] = unsigned(offsetof(HullPolygon, uv) + c * 2 * sizeof(float));
+    }
+    return s;
+}
 
 // A squashed 12x10 UV sphere: 240 triangles in four material runs, shaded on the
 // CPU as Mesh.c does, with nearest-filtered checker textures for exact images.
@@ -249,7 +274,15 @@ void buildFleetAssets()
                 HullTriangle t{};
                 const unsigned corners[2][3][2] = {{{r, s}, {r + 1, s}, {r + 1, s + 1}}, {{r, s}, {r + 1, s + 1}, {r, s + 1}}};
                 for (unsigned c = 0; c < 3; ++c) point(corners[half][c][0], corners[half][c][1], t.position[c], t.uv[c]);
-                t.shade = static_cast<unsigned char>(96 + (r * 7 + s * 13 + half * 29) % 160);
+                HullPolygon p{};
+                for (unsigned c = 0; c < 3; ++c)
+                {
+                    p.index[c] = uint16_t(gHullVertices.size());
+                    gHullVertices.push_back({{t.position[c][0], t.position[c][1], t.position[c][2]}, 0});
+                    p.uv[c][0] = t.uv[c][0]; p.uv[c][1] = t.uv[c][1];
+                }
+                p.material = uint16_t(gHull.size() / kRunTriangles);
+                gHullPolygons.push_back(p);
                 gHull.push_back(t);
             }
     hwglGenTextures(4, gMaterials);
@@ -270,8 +303,10 @@ void buildFleetAssets()
     }
 }
 
-// Ships on a grid facing a camera that turns by `cameraDegrees`.
-void recordFleet(unsigned ships, float cameraDegrees)
+// Ships on a grid facing a camera that turns by `cameraDegrees`. Immediate ships
+// send every vertex through GL calls with a CPU colour as Mesh.c's fallback does;
+// resident ships record their material runs from the registered hull instead.
+void recordFleet(unsigned ships, float cameraDegrees, bool resident = false)
 {
     hwglViewport(0, 0, kFleetWidth, kFleetHeight);
     hwglClearColor(0, 0, 0, 1);
@@ -285,6 +320,12 @@ void recordFleet(unsigned ships, float cameraDegrees)
     const unsigned columns = unsigned(std::ceil(std::sqrt(ships * 16.0 / 9.0)));
     const unsigned rows = (ships + columns - 1) / columns;
     const float spacing = 64.0f / columns;
+    const auto source = hullSource();
+    HWLegacyShadeState shade{};
+    for (float &c : shade.base) c = 1;
+    shade.parameters[0] = 1;
+    hwvulkan::beginScene(nullptr);
+    const int previousHullDraw = hwglSetShipHullDraw(resident);
     for (unsigned i = 0; i < ships; ++i)
     {
         hwglPushMatrix();
@@ -292,14 +333,22 @@ void recordFleet(unsigned ships, float cameraDegrees)
                        float(i % 3) * spacing);
         hwglRotatef(float(i * 37 % 360), 0.3f, 1, 0);
         hwglScalef(spacing * 0.3f, spacing * 0.3f, spacing * 0.3f);
+        HWShipHullRecording hull{};
+        require(!resident || hwglBeginShipHullRecording(&source, &hull), "begin resident hull recording");
         for (unsigned run = 0; run < kHullRuns; ++run)
         {
             hwglBindTexture(GL_TEXTURE_2D, gMaterials[(i + run) % 4]);
+            if (resident)
+            {
+                require(hwglRecordShipHullRun(&hull, run * kRunTriangles, 1, &shade) == kRunTriangles,
+                        "record resident hull run");
+                continue;
+            }
             hwglBegin(GL_TRIANGLES);
             for (unsigned t = run * kRunTriangles; t < (run + 1) * kRunTriangles; ++t)
             {
                 const auto &tri = gHull[t];
-                hwglColor4ub(tri.shade, tri.shade, tri.shade, 255);
+                hwglColor4ub(255, 255, 255, 255);
                 for (unsigned c = 0; c < 3; ++c)
                 {
                     hwglTexCoord2f(tri.uv[c][0], tri.uv[c][1]);
@@ -310,16 +359,18 @@ void recordFleet(unsigned ships, float cameraDegrees)
         }
         hwglPopMatrix();
     }
+    hwglSetShipHullDraw(previousHullDraw);
+    hwvulkan::endScene();
     for (GLenum cap : {GL_TEXTURE_2D, GL_DEPTH_TEST, GL_CULL_FACE}) hwglDisable(cap);
 }
 
-Sample fleetFrame(unsigned ships, float cameraDegrees)
+Sample fleetFrame(unsigned ships, float cameraDegrees, bool resident)
 {
     const auto start = Clock::now();
     hwvulkan::beginFrame(kFleetWidth, kFleetHeight);
     require(hwvulkan::frameOpen(), "open Vulkan frame");
     const auto geometryStart = Clock::now();
-    recordFleet(ships, cameraDegrees);
+    recordFleet(ships, cameraDegrees, resident);
     const auto geometryEnd = Clock::now();
     require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
     const auto s = hwvulkan::lastFrameStats();
@@ -328,11 +379,14 @@ Sample fleetFrame(unsigned ships, float cameraDegrees)
 }
 
 // Cached and uncached replay must produce the same bytes, and ships must be visible.
+// Resident hulls must cover the same pixels as immediate ones; they are mission-lit
+// like D3D12 hulls, so their colours differ. Streaming them because device memory
+// is refused, or re-uploading them after the mesh is forgotten, must not change a byte.
 void verifyFleets()
 {
     for (unsigned ships : kFleets)
     {
-        unsigned draws = 0;
+        unsigned draws = 0, residentDraws = 0;
         std::vector<unsigned char> images[2];
         for (bool cached : {false, true})
         {
@@ -341,11 +395,28 @@ void verifyFleets()
         }
         hwvulkan::bindingCache = true;
         require(images[0] == images[1], "cached bindings change the fleet image");
+        auto residentImage = [&] { return capture([ships] { recordFleet(ships, 15, true); }, false, residentDraws, kFleetWidth, kFleetHeight); };
+        const auto resident = residentImage();
+        auto coverage = [](const std::vector<unsigned char> &image) {
+            std::vector<bool> lit(image.size() / 4);
+            for (size_t p = 0; p < lit.size(); ++p) lit[p] = image[p * 4] || image[p * 4 + 1] || image[p * 4 + 2];
+            return lit;
+        };
+        require(coverage(resident) == coverage(images[0]), "resident hulls cover other pixels");
+        require(residentDraws == draws && hwvulkan::residentGeometryBytes > 0, "resident hulls must be drawn from device memory");
+        hwvulkan::testGeometryBudget = 1;
+        hwglForgetImmutableMesh(gHullPolygons.data());
+        require(residentImage() == resident, "streamed fallback changes the fleet image");
+        require(hwvulkan::lastFrameStats().geometryStreamed == ships * kHullRuns, "refused runs must be streamed");
+        hwvulkan::testGeometryBudget = 0;
+        hwglForgetImmutableMesh(gHullPolygons.data());
+        require(residentImage() == resident, "re-registered hulls change the fleet image");
+        require(hwvulkan::lastFrameStats().geometryUploads == kHullRuns, "each run is uploaded once");
         require(draws == ships * kHullRuns, "every hull material run must be one draw");
         size_t lit = 0;
         for (size_t p = 0; p < images[0].size(); p += 4) lit += images[0][p] || images[0][p + 1] || images[0][p + 2];
         require(lit > size_t(kFleetWidth) * kFleetHeight / 50, "fleet must cover the image");
-        std::printf("# fleet %u ships: %u draws, %zu lit pixels, cached and uncached images identical\n", ships, draws, lit);
+        std::printf("# fleet %u ships: %u draws, %zu lit pixels; cached and uncached images identical, resident coverage identical, streamed and re-uploaded resident images identical\n", ships, draws, lit);
     }
 }
 
@@ -433,10 +504,10 @@ int main(int argc, char **argv) try
     if (fleets)
         for (unsigned ships : kFleets)
             for (bool moving : {false, true})
-                measure(std::string("fleet_") + (moving ? "moving" : "fixed"), ships, {"cache_off", "cache_on"},
+                measure(std::string("fleet_") + (moving ? "moving" : "fixed"), ships, {"cache_off", "cache_on", "resident"},
                         [ships, moving](unsigned v, unsigned iteration) {
-                            hwvulkan::bindingCache = v == 1;
-                            return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f);
+                            hwvulkan::bindingCache = v != 0;
+                            return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f, v == 2);
                         });
     hwvulkan::shutdown();
     require(hwvulkan::validationErrors == 0, "Vulkan validation errors");
