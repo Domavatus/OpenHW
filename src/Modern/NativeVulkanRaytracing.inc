@@ -111,15 +111,10 @@ void initializeRayPipeline() {
 
 ImagePtr uploadRayMaterial(const hwmodern::RayMaterialImage &source) {
     auto result=createImage(source.width,source.height,source.levels,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,VK_IMAGE_ASPECT_COLOR_BIT,4);
-    Buffer staging;size_t total=0;std::vector<VkBufferImageCopy> regions;
+    auto staging=std::make_unique<Buffer>();size_t total=0;std::vector<VkBufferImageCopy> regions;
     for(const auto &mip:source.mips){total=(total+15)&~size_t(15);VkBufferImageCopy copy{};copy.bufferOffset=total;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,mip.level,mip.layer,1};copy.imageExtent={mip.width,mip.height,1};regions.push_back(copy);total+=mip.bytes.size();}
-    staging.reserve(total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=total;for(size_t i=0;i<source.mips.size();++i)memcpy(static_cast<char*>(staging.mapped)+regions[i].bufferOffset,source.mips[i].bytes.data(),source.mips[i].bytes.size());
-    VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=uploadPool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;VkCommandBuffer commands{};check(vkAllocateCommandBuffers(device,&allocate,&commands),"material upload commands");
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(commands,&begin),"begin material upload");
-    barrier(commands,result->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,VK_ACCESS_TRANSFER_WRITE_BIT,source.levels,4);
-    vkCmdCopyBufferToImage(commands,staging.handle,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,unsigned(regions.size()),regions.data());
-    barrier(commands,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,source.levels,4);
-    check(vkEndCommandBuffer(commands),"end material upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&commands;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit material upload");check(idleQueue(),"retire material upload");vkFreeCommandBuffers(device,uploadPool,1,&commands);return result;
+    staging->reserve(total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=total;for(size_t i=0;i<source.mips.size();++i)memcpy(static_cast<char*>(staging->mapped)+regions[i].bufferOffset,source.mips[i].bytes.data(),source.mips[i].bytes.size());
+    recordImageUpload(result,std::move(staging),regions,4);return result;
 }
 ImagePtr sharedMaterialImage(const hwmodern::RayMaterialImage &source) {
     if(source.materialIndex!=~0u)if(auto cached=findSharedMaterialImage(source.materialIndex))return cached;

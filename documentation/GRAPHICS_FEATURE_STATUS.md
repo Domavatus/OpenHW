@@ -12,6 +12,7 @@ Choose **Graphics API** on the Launcher home screen and start the game again. **
 | Frame generation | AMD FSR on supported configurations | AMD FSR on supported configurations |
 | Raster binding cache (`HW_VULKAN_BIND_CACHE=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark and smoke test |
 | Resident ship hull geometry (`HW_VULKAN_PERSISTENT_GEOMETRY=0` disables) | Default | Default; mission-lit like DirectX 12 when ray tracing is off |
+| Texture uploads without queue waits (`HW_VULKAN_DEFERRED_UPLOADS=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark |
 | Batched sensor points (`HW_BATCH_POINTS=1`, off by default) | Untested; uses the shared recorder | Experimental; verified pixel-identical in the Linux point benchmark |
 
 The current presentation paths expose AMD FSR for frame generation. NVIDIA DLSS and Intel XeSS upscaling are separate from their vendors’ frame-generation features.

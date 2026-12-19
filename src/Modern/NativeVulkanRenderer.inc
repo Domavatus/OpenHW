@@ -164,24 +164,39 @@ FrameStats nativeFrameStats,nativeLastFrameStats;
 const bool nativeStatsEnabled=[]{const char*v=std::getenv("HW_VULKAN_STATS");return v&&v[0]=='1';}();
 VkResult idleDevice(){++nativeFrameStats.idleWaits;return vkDeviceWaitIdle(device);}
 VkResult idleQueue(){++nativeFrameStats.idleWaits;return vkQueueWaitIdle(queue);}
+// Image uploads recorded since the last frame submission. present() submits them
+// in the same batch, ahead of its frame; their staging buffers and images stay
+// referenced until that frame's fence. HW_VULKAN_DEFERRED_UPLOADS=0 instead
+// submits each upload alone and waits for the queue, as before.
+struct UploadBatch {
+    VkCommandBuffer commands{};std::vector<std::unique_ptr<Buffer>> staging;std::vector<ImagePtr> images;
+    void retire(){if(commands&&device&&uploadPool)vkFreeCommandBuffers(device,uploadPool,1,&commands);commands={};staging.clear();images.clear();}
+};
+UploadBatch pendingUploads;
+// Copies staged levels into a new image and makes it readable by any later shader.
+void recordImageUpload(const ImagePtr &image,std::unique_ptr<Buffer> staging,const std::vector<VkBufferImageCopy> &regions,unsigned layers=1) {
+    auto &batch=pendingUploads;
+    if(!batch.commands){
+        VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=uploadPool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;
+        check(vkAllocateCommandBuffers(device,&allocate,&batch.commands),"allocate upload commands");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(batch.commands,&begin),"begin uploads");
+    }
+    barrier(batch.commands,image->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,VK_ACCESS_TRANSFER_WRITE_BIT,image->levels,layers);
+    vkCmdCopyBufferToImage(batch.commands,staging->handle,image->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,unsigned(regions.size()),regions.data());
+    barrier(batch.commands,image->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,image->levels,layers);
+    batch.staging.push_back(std::move(staging));batch.images.push_back(image);
+    if(deferredUploads)return;
+    check(vkEndCommandBuffer(batch.commands),"end upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&batch.commands;
+    check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit upload");check(idleQueue(),"wait upload");batch.retire();
+}
 ImagePtr uploadImage(unsigned w,unsigned h,VkFormat fmt,const std::vector<CompressedMip>&mips) {
     if(!w||!h||mips.empty())return {};
     auto result=createImage(w,h,unsigned(mips.size()),fmt,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
-    Buffer staging;size_t bytes=0;std::vector<VkBufferImageCopy> regions;
+    auto staging=std::make_unique<Buffer>();size_t bytes=0;std::vector<VkBufferImageCopy> regions;
     for(unsigned i=0;i<mips.size();++i){bytes=(bytes+15)&~size_t(15);VkBufferImageCopy copy{};copy.bufferOffset=bytes;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};copy.imageExtent={mips[i].width,mips[i].height,1};regions.push_back(copy);bytes+=mips[i].bytes.size();}
-    staging.reserve(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=bytes;
-    for(unsigned i=0;i<mips.size();++i)memcpy(static_cast<char*>(staging.mapped)+regions[i].bufferOffset,mips[i].bytes.data(),mips[i].bytes.size());
-    VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=uploadPool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;
-    VkCommandBuffer commands{};check(vkAllocateCommandBuffers(device,&allocate,&commands),"allocate upload commands");
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(vkBeginCommandBuffer(commands,&begin),"begin upload");
-    barrier(commands,result->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,VK_ACCESS_TRANSFER_WRITE_BIT,result->levels);
-    vkCmdCopyBufferToImage(commands,staging.handle,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,unsigned(regions.size()),regions.data());
-    barrier(commands,result->handle,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,result->levels);
-    check(vkEndCommandBuffer(commands),"end upload");
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&commands;
-    check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit upload");check(idleQueue(),"wait upload");
-    vkFreeCommandBuffers(device,uploadPool,1,&commands);return result;
+    staging->reserve(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);++nativeFrameStats.imageUploads;nativeFrameStats.imageUploadBytes+=bytes;
+    for(unsigned i=0;i<mips.size();++i)memcpy(static_cast<char*>(staging->mapped)+regions[i].bufferOffset,mips[i].bytes.data(),mips[i].bytes.size());
+    recordImageUpload(result,std::move(staging),regions);return result;
 }
 ImagePtr rgba(unsigned w,unsigned h,const unsigned *pixels,bool generateMips=true) {
     if(!pixels||!w||!h)return {};
@@ -273,7 +288,7 @@ struct Frame {
     VkCommandPool pool{};VkCommandBuffer commands{};VkFence fence{};VkSemaphore acquired{};VkDescriptorPool descriptors{};
     Buffer vertices,indices,constants,readback,backgroundVertices,backgroundConstants;
     std::vector<ImagePtr> imageReferences;
-    std::vector<std::shared_ptr<ResidentGeometry>> geometry,geometryUploads;Buffer geometryStaging;
+    std::vector<std::shared_ptr<ResidentGeometry>> geometry,geometryUploads;Buffer geometryStaging;UploadBatch uploads;
     std::unordered_set<const Image*> retainedImages;
     std::map<std::pair<std::array<VkImageView,12>,unsigned>,VkDescriptorSet> rasterDescriptors;
     void retain(const ImagePtr &image){if(image&&retainedImages.insert(image.get()).second)imageReferences.push_back(image);}
@@ -360,7 +375,7 @@ VkPipeline pipeline(const RasterCommand &command,bool sky,bool shadow=false,unsi
 bool releaseUnusedGpuImages() {
     if(!device)return false;
     const auto before=nativeImageBytes;check(idleDevice(),"retire unused native images");
-    for(unsigned i=0;i<3;++i)if(i!=frameIndex){frames[i].imageReferences.clear();frames[i].retainedImages.clear();}
+    for(unsigned i=0;i<3;++i){frames[i].uploads.retire();if(i!=frameIndex){frames[i].imageReferences.clear();frames[i].retainedImages.clear();}}
     for(auto &entry:materials)if(entry.second.backing&&!nativeLiveMaterials.count(entry.second.backing.get()))entry.second.backing->evict();
     for(auto it=textures.begin();it!=textures.end();)if(!nativeLiveTextures.count(it->first))it=textures.erase(it);else ++it;
     for(auto it=rayMaterials.begin();it!=rayMaterials.end();)if(!nativeLiveRayMaterials.count(it->first))it=rayMaterials.erase(it);else ++it;
@@ -520,7 +535,7 @@ void shutdown() {
     ready=false;opened=false;if(!device){shutdownVendorRuntimes();if(instance){if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(debugMessenger)vkDestroyDebugUtilsMessengerEXT(instance,debugMessenger,nullptr);vkDestroyInstance(instance,nullptr);}instance={};surface={};debugMessenger={};return;}
     vkDeviceWaitIdle(device);shutdownRays();textures.clear();materials.clear();aliases.clear();sharedMaterialImages.clear();white.reset();destroySwapchain();releaseNativeReconstruction();shutdownComposite();shutdownRasterLighting();
     shutdownBackgrounds();shutdownNativeEffectGuides();shutdownVendorRuntimes();
-    for(auto &f:frames){f.geometry.clear();f.geometryUploads.clear();f.geometryStaging.reset();}
+    for(auto &f:frames){f.uploads.retire();f.geometry.clear();f.geometryUploads.clear();f.geometryStaging.reset();}pendingUploads.retire();
     for(auto &weak:residentGeometry)if(auto resident=weak.lock())resident->release();residentGeometry.clear();
     for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.timestamps)vkDestroyQueryPool(device,f.timestamps,nullptr);f.timestamps={};f.timed=false;f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
     for(auto module:{vertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
@@ -664,7 +679,8 @@ void registerMaterial(const void *id,const char *key,unsigned w,unsigned h,const
     const auto released=materialBackingOf(id);materials[id]=m;if(key&&*key)aliases[key]=m;dropUnusedAliases(released);
 }
 bool aliasMaterial(const void*id,const char*key){if(!id||!key)return false;auto found=aliases.find(key);if(found==aliases.end())return false;const auto released=materialBackingOf(id);materials[id]=found->second;dropUnusedAliases(released);return true;}
-void unregisterMaterial(const void*id){if(!device)return;idleDevice();const auto released=materialBackingOf(id);materials.erase(id);dropUnusedAliases(released);}
+// Frames retain the material images they draw until their fence, so no wait.
+void unregisterMaterial(const void*id){if(!device)return;const auto released=materialBackingOf(id);materials.erase(id);dropUnusedAliases(released);}
 namespace {
 void markGpu(unsigned mark){auto &f=frames[frameIndex];if(f.timestamps)vkCmdWriteTimestamp(f.commands,mark?VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,f.timestamps,mark);}
 void readGpuTimes(Frame &f) {
@@ -678,7 +694,7 @@ void beginFrame(unsigned w,unsigned h) {
     nativePendingReconstruction=false;
     if(!ready||opened||!w||!h)return;
     try{if(recreate||w!=extent.width||h!=extent.height)if(!createSwapchain(w,h))return;
-        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");readGpuTimes(f);f.imageReferences.clear();f.retainedImages.clear();f.geometry.clear();
+        auto &f=frames[frameIndex];check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"wait frame");readGpuTimes(f);f.uploads.retire();f.imageReferences.clear();f.retainedImages.clear();f.geometry.clear();
         for(auto it=textures.begin();it!=textures.end();)if(!gTextures.count(it->first))it=textures.erase(it);else ++it;
         check(vkResetCommandPool(device,f.pool,0),"reset frame commands");check(vkResetDescriptorPool(device,f.descriptors,0),"reset descriptors");f.rasterDescriptors.clear();
         rayScene=nullptr;compositeScene=nullptr;rasterLightsConfigured=false;
@@ -697,6 +713,7 @@ bool requestFrameCapture(HWModernFrameCapture callback,void *user) {
 static double elapsedMs(std::chrono::steady_clock::time_point from){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();}
 FrameStats lastFrameStats(){return nativeLastFrameStats;}
 bool bindingCache=[]{const char*v=std::getenv("HW_VULKAN_BIND_CACHE");return !v||v[0]!='0';}();
+bool deferredUploads=[]{const char*v=std::getenv("HW_VULKAN_DEFERRED_UPLOADS");return !v||v[0]!='0';}();
 bool persistentGeometry=[]{const char*v=std::getenv("HW_VULKAN_PERSISTENT_GEOMETRY");return !v||v[0]!='0';}();
 // With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
 // Gives each immutable run drawn this frame a device-local buffer, created on
@@ -828,8 +845,10 @@ bool present() try {
         VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;host.buffer=f.readback.handle;host.size=VK_WHOLE_SIZE;vkCmdPipelineBarrier(f.commands,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
     }
     markGpu(9);check(vkEndCommandBuffer(f.commands),"end frame commands");
-    VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&f.acquired;submit.pWaitDstStageMask=&stage;submit.commandBufferCount=1;submit.pCommandBuffers=&f.commands;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&presentSemaphores[imageIndex];
-    check(vkResetFences(device,1,&f.fence),"reset frame fence");check(vkQueueSubmit(queue,1,&submit,f.fence),"submit frame");
+    VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&f.acquired;submit.pWaitDstStageMask=&stage;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&presentSemaphores[imageIndex];
+    VkCommandBuffer submitted[2]{};if(pendingUploads.commands){check(vkEndCommandBuffer(pendingUploads.commands),"end uploads");submitted[submit.commandBufferCount++]=pendingUploads.commands;}
+    submitted[submit.commandBufferCount++]=f.commands;submit.pCommandBuffers=submitted;
+    check(vkResetFences(device,1,&f.fence),"reset frame fence");check(vkQueueSubmit(queue,1,&submit,f.fence),"submit frame");f.uploads=std::move(pendingUploads);pendingUploads={};
     nativeRayFrameSubmitted=rayOutputValid;nativeReconstructionActive=nativePendingReconstruction;
     commitNativeEffectGuides();
     if(captureFrame)check(vkWaitForFences(device,1,&f.fence,VK_TRUE,UINT64_MAX),"readback fence");

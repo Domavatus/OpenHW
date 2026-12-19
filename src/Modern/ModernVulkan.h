@@ -50,6 +50,9 @@ extern bool bindingCache;
 // Draw registered hull runs from device-resident buffers. On unless
 // HW_VULKAN_PERSISTENT_GEOMETRY=0, which keeps them on the immediate path.
 extern bool persistentGeometry;
+// Record image uploads into one batch submitted ahead of the next frame. On unless
+// HW_VULKAN_DEFERRED_UPLOADS=0, which submits each upload and waits for the queue.
+extern bool deferredUploads;
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);

@@ -1,6 +1,6 @@
 // Synthetic Vulkan raster benchmark: no game data, no ray tracing, no desktop input.
 // Through the production recorder and Vulkan replay it draws two-pixel GL_POINTS on
-// a 64x64 grid (checked pixel by pixel) and fleets of textured hulls issued like
+// a 64x64 grid (checked pixel by pixel), texture upload bursts and fleets of textured hulls issued like
 // Mesh.c's immediate fallback, then times CPU preparation and recording.
 #include "../src/Modern/LegacyD3D12GL.cpp"
 #include <algorithm>
@@ -420,6 +420,87 @@ void verifyFleets()
     }
 }
 
+// --- Uploads: every frame replaces `count` 256x256 textures and draws each once,
+// as when new materials stream in. The first use of a texture uploads it.
+constexpr unsigned kUploadCounts[] = {4, 36}; // square grids, so every cell is drawn
+constexpr unsigned kTextureSize = 256;
+std::vector<GLuint> gUploadTextures;
+
+void recordUploads(unsigned count, unsigned frame)
+{
+    if (!gUploadTextures.empty()) hwglDeleteTextures(GLsizei(gUploadTextures.size()), gUploadTextures.data());
+    gUploadTextures.assign(count, 0);
+    hwglGenTextures(GLsizei(count), gUploadTextures.data());
+    hwglViewport(0, 0, kSize, kSize);
+    hwglClearColor(0, 0, 0, 1);
+    hwglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    hwglMatrixMode(GL_PROJECTION); hwglLoadIdentity(); hwglOrtho(0, 1, 0, 1, -1, 1);
+    hwglMatrixMode(GL_MODELVIEW); hwglLoadIdentity();
+    hwglEnable(GL_TEXTURE_2D);
+    const unsigned columns = unsigned(std::ceil(std::sqrt(double(count))));
+    const float cell = 1.0f / columns;
+    std::vector<unsigned char> texels(kTextureSize * kTextureSize * 4);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const auto c = colorOf(i + frame);
+        for (unsigned p = 0; p < kTextureSize * kTextureSize; ++p)
+        {
+            const bool dark = ((p % kTextureSize) / 32 + (p / kTextureSize) / 32) % 2;
+            for (unsigned k = 0; k < 3; ++k) texels[p * 4 + k] = static_cast<unsigned char>(dark ? c[k] / 2 : c[k]);
+            texels[p * 4 + 3] = 255;
+        }
+        hwglBindTexture(GL_TEXTURE_2D, gUploadTextures[i]);
+        hwglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        hwglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        hwglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kTextureSize, kTextureSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels.data());
+        const float x = (i % columns) * cell, y = (i / columns) * cell;
+        hwglColor4ub(255, 255, 255, 255);
+        hwglBegin(GL_QUADS);
+        hwglTexCoord2f(0, 0); hwglVertex2f(x, y);
+        hwglTexCoord2f(1, 0); hwglVertex2f(x + cell, y);
+        hwglTexCoord2f(1, 1); hwglVertex2f(x + cell, y + cell);
+        hwglTexCoord2f(0, 1); hwglVertex2f(x, y + cell);
+        hwglEnd();
+    }
+    hwglDisable(GL_TEXTURE_2D);
+}
+
+Sample uploadFrame(unsigned count, unsigned frame)
+{
+    const auto start = Clock::now();
+    hwvulkan::beginFrame(kSize, kSize);
+    require(hwvulkan::frameOpen(), "open Vulkan frame");
+    const auto geometryStart = Clock::now();
+    recordUploads(count, frame);
+    const auto geometryEnd = Clock::now();
+    require(hwvulkan::present(), std::string("present: ") + hwvulkan::lastError());
+    const auto s = hwvulkan::lastFrameStats();
+    require(s.imageUploads >= count, "every new texture must be uploaded");
+    return {milliseconds(geometryEnd - geometryStart), s.prepareMs, s.recordMs, milliseconds(Clock::now() - start),
+            s.draws, s.redundantPipelineBinds};
+}
+
+// Deferred and waited uploads must give the same image, with every texture visible.
+void verifyUploads()
+{
+    for (unsigned count : kUploadCounts)
+    {
+        unsigned draws = 0;
+        std::vector<unsigned char> images[2];
+        for (bool deferred : {false, true})
+        {
+            hwvulkan::deferredUploads = deferred;
+            images[deferred] = capture([count] { recordUploads(count, 7); }, false, draws);
+        }
+        hwvulkan::deferredUploads = true;
+        require(images[0] == images[1], "deferred uploads change the image");
+        size_t lit = 0;
+        for (size_t p = 0; p < images[0].size(); p += 4) lit += images[0][p] || images[0][p + 1] || images[0][p + 2];
+        require(lit == size_t(kSize) * kSize, "every uploaded texture must cover its cell");
+        std::printf("# uploads %u textures per frame: deferred and waited images identical\n", count);
+    }
+}
+
 double median(std::vector<double> v)
 {
     std::sort(v.begin(), v.end());
@@ -453,8 +534,10 @@ int main(int argc, char **argv) try
                 device.properties.deviceName, driver.driverName, driver.driverInfo, revision.c_str(), flags);
 
     const std::string suite = argc > 2 ? argv[2] : "all";
-    require(suite == "all" || suite == "points" || suite == "fleet", "suite must be all, points or fleet");
-    const bool points = suite != "fleet", fleets = suite != "points";
+    require(suite == "all" || suite == "points" || suite == "fleet" || suite == "uploads",
+            "suite must be all, points, fleet or uploads");
+    const bool points = suite == "all" || suite == "points", fleets = suite == "all" || suite == "fleet",
+               uploads = suite == "all" || suite == "uploads";
     if (points)
     {
         for (unsigned count : kCounts)
@@ -467,6 +550,7 @@ int main(int argc, char **argv) try
         buildFleetAssets();
         verifyFleets();
     }
+    if (uploads) verifyUploads();
 
     // Each scene's variants are measured in rotating order so drift affects them alike.
     std::printf("row,revision,build,scene,variant,items,draws,redundant_pipeline_binds,run,iteration,"
@@ -509,6 +593,13 @@ int main(int argc, char **argv) try
                             hwvulkan::bindingCache = v != 0;
                             return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f, v == 2);
                         });
+    if (uploads)
+        for (unsigned count : kUploadCounts)
+            measure("uploads", count, {"waited", "deferred"}, [count](unsigned v, unsigned iteration) {
+                hwvulkan::deferredUploads = v == 1;
+                return uploadFrame(count, iteration);
+            });
+    hwvulkan::deferredUploads = true;
     hwvulkan::shutdown();
     require(hwvulkan::validationErrors == 0, "Vulkan validation errors");
     return 0;

@@ -29,7 +29,7 @@ checks rendered pixels on synthetic scenes. It needs a device with ray tracing;
 Mesa's software driver (llvmpipe) qualifies. `-DHW_ENABLE_ASAN=ON` builds with
 AddressSanitizer.
 
-`cmake --build out/linux --target vulkan_raster_benchmark && out/linux/vulkan_raster_benchmark [revision] [all|points|fleet]`
+`cmake --build out/linux --target vulkan_raster_benchmark && out/linux/vulkan_raster_benchmark [revision] [all|points|fleet|uploads]`
 runs synthetic scenes through the production recorder and Vulkan replay. It needs
 neither ray tracing, game data nor a display; it renders through
 `VK_EXT_headless_surface` on the device the game would choose
@@ -48,6 +48,9 @@ neither ray tracing, game data nor a display; it renders through
   a registered mesh like the game's hull path; it must cover the same pixels (its
   mission lighting differs, as on D3D12), and its image must not change when device
   memory is refused or the mesh is forgotten and uploaded again.
+- `uploads` replaces 4 and 36 textures of 256 × 256 every frame and draws each once,
+  as when new materials stream in, with uploads `waited` (each submitted alone and
+  waited for) and `deferred`. Both must give identical images.
 
 The CSV on stdout has a `sample` row per measured frame (three runs of 25 after five
 warm-up frames, variant order rotated) with the scene, variant, `items` (points or
@@ -66,7 +69,13 @@ Each run is uploaded once through the frame's staging buffer and belongs to its 
 entry; frames that draw it keep it until their fence, so forgetting a mesh never waits
 for the GPU, and shutdown releases all of them. A run refused device memory is
 streamed with the frame's vertices instead. `HW_VULKAN_PERSISTENT_GEOMETRY=0` keeps
-hulls on the immediate path. As on D3D12, these hulls receive mission lighting and
+hulls on the immediate path.
+
+Texture and material uploads are recorded into one batch that the next frame submits
+ahead of its own commands. Their staging buffers and images are released after that
+frame's fence, so an upload no longer waits for the frames in flight; unregistering a
+material does not wait either, since every frame holds the material images it draws.
+`HW_VULKAN_DEFERRED_UPLOADS=0` submits each upload alone and waits for the queue. As on D3D12, these hulls receive mission lighting and
 shadows when ray tracing is off; immediate Vulkan hulls kept their CPU shading.
 
 For profiling the game itself, `HW_VULKAN_STATS=1` prints a `[VulkanFrame]` line to
