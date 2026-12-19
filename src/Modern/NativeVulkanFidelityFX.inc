@@ -105,7 +105,7 @@ void resizeReconstructionTargets() {
 }
 bool evaluateNativeReconstruction(VkCommandBuffer commands,NativePresenterConstants &constants) {
     if((!fidelityUpscaleReady&&!useNativeDlss(reconstructionMode)&&!nativeXessReady)||!rayOutputValid)return false;
-    barrier(commands,sceneInput->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    barrier(commands,sceneInput->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     auto prepass=constants;prepass.scenePrepass=1;prepass.antiAliasingMode=0;prepass.streamlineResolvedScene=0;
     prepass.godRayCenter[0]=compositeScene?compositeScene->jitterX/sceneInputWidth:0;prepass.godRayCenter[1]=compositeScene?-compositeScene->jitterY/sceneInputHeight:0;
     auto descriptors=compositeDescriptors(5,prepass);fullscreenPass(commands,hdrPass,sceneFramebuffer,scenePipeline,descriptors,sceneInputWidth,sceneInputHeight);
@@ -209,7 +209,7 @@ void recordNativeFrameGeneration(VkCommandBuffer commands,const NativePresenterC
     if(!wanted||!rayOutputValid||!constants.sceneCompositeEnabled){if(fidelityGenerationEnabled)disableNativeFrameGeneration();return;}
     if(!ensureNativeFrameGeneration())return;
     if(!recordNativeEffectGuides(commands,nativeFrameSerial)){if(fidelityGenerationEnabled)disableNativeFrameGeneration();return;}
-    barrier(commands,hudlessFrame[frameIndex]->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    barrier(commands,hudlessFrame[frameIndex]->handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     auto hudless=constants;hudless.scenePrepass=2;auto descriptors=compositeDescriptors(6,hudless);fullscreenPass(commands,hudlessPass,hudlessFramebuffer[frameIndex],hudlessPipeline,descriptors,extent.width,extent.height);
     barrier(commands,hudlessFrame[frameIndex]->handle,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
     ffxDispatchDescFrameGenerationPrepare prepare{};prepare.header.type=FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;prepare.commandList=commands;prepare.frameID=nativeFrameSerial;prepare.renderSize={rayWidth,rayHeight};prepare.motionVectorScale={1,1};prepare.frameTimeDelta=nativeFrameDelta;prepare.cameraNear=.05f;prepare.cameraFar=500000;float tanHalf=0;memcpy(&tanHalf,rayScene->constants.data(),4);prepare.cameraFovAngleVertical=2*std::atan(tanHalf);prepare.viewSpaceToMetersFactor=1;
