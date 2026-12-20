@@ -10537,8 +10537,11 @@ void modernUIDrawButton(regionhandle region, bool32 checked, bool32 roundControl
         }
     }
     disabled = bitTest(region->status, RSF_RegionDisabled);
+    /* uicSetCurrent gives keyboard focus to a whole radio group, so focus must
+       not light every option in it; only the checked one is active. */
     active = networkSelected || checked || bitTest(region->status, RSF_LeftPressed) ||
-             bitTest(region->status, RSF_CurrentSelected);
+             (bitTest(region->status, RSF_CurrentSelected) &&
+              !(region->atom != NULL && ((featom *)region->atom)->type == FA_RadioButton));
     fill = active ? muiSignalSoft :
            (bitTest(region->status, RSF_MouseInside) ? muiSurfaceRaised : muiSurface);
     outline = disabled ? muiDisabled : (active ? muiSignal : muiLine);
