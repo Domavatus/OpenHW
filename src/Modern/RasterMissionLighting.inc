@@ -5,6 +5,7 @@ struct MissionLightingFrame {
     float parameters[4]={};
     float bias[4]={};
     float skyRows[3][4]={};
+    float ambient[4]={};
     hwmodern::ResolvedSceneLight lights[hwmodern::resolvedSceneLightCapacity]={};
 };
 static_assert(sizeof(MissionLightingFrame)<65536,"Raster lighting CBV capacity");
@@ -299,6 +300,7 @@ void setMissionLighting(bool enabled,const std::vector<hwmodern::ResolvedSceneLi
     missionLighting.skyRows[0][3]=reflectivity;
     missionLighting.skyRows[1][3]=environment;
     missionLighting.skyRows[2][3]=fade;
+    for(unsigned c=0;c<3;++c)missionLighting.ambient[c]=missionAmbient;
     missionLightingEnabled=enabled;missionLighting.parameters[0]=enabled?float(std::min<size_t>(lights.size(),hwmodern::resolvedSceneLightCapacity)):0;
     missionLighting.parameters[1]=float(hwmodern::resolvedSceneLightCapacity);missionLighting.parameters[2]=exposure;missionLighting.parameters[3]=strength;
     missionReceiverBias=receiver;missionNormalBias=normal;

@@ -1113,6 +1113,7 @@ bool32 setupPixelFormat()
         (float)mainBloomPercent / 100.0f);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
+    hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
     hwModernGraphicsSetOutputDitherStrength(
         (float)mainOutputDitherPercent / 100.0f);
     if (!hwModernGraphicsInitialize(ghMainWindow,
@@ -1334,6 +1335,7 @@ bool32 setupPixelFormat()
         (float)mainBloomPercent / 100.0f);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
+    hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
     hwModernGraphicsSetOutputDitherStrength(
         (float)mainOutputDitherPercent / 100.0f);
     if (!hwModernGraphicsInitialize(ghMainWindow,

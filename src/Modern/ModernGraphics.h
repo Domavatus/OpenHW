@@ -427,6 +427,9 @@ void hwModernGraphicsSetGodRaySource(float screenX, float screenY,
    contouring without introducing animated film grain. */
 /* Authored hull/engine surface emission only; path-traced lighting is unchanged. */
 void hwModernGraphicsSetRasterGlowBrightness(float strength);
+/* Phong-style ambient light added to mission-lit ships when path tracing is off;
+   0 keeps the authored lights, 1 adds the strongest fill. */
+void hwModernGraphicsSetRasterAmbient(float strength);
 void hwModernGraphicsSetOutputDitherStrength(float strength);
 
 /* Streamline must install its D3D/DXGI interposer before the first DirectX

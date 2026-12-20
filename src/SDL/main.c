@@ -238,6 +238,7 @@ sdword mainSkyAmbientLightingPercent = 100;
 sdword mainSurfaceReflectivityPercent = 125;
 sdword mainSurfaceRoughnessPercent = 38;
 sdword mainRasterGlowBrightnessPercent = 29;
+sdword mainRasterAmbientPercent = 0;
 sdword mainLightingExposurePercent = 100;
 sdword mainOutputDitherPercent = 100;
 sdword mainDisplayGammaPercent = 100;

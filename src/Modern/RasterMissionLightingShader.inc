@@ -25,6 +25,7 @@ cbuffer MissionLighting : register(b2) {
     float4 MissionParameters; // light count, shadow light index, exposure, strength
     float4 MissionBias; // receiver depth bias, normal world bias, map valid, texel size
     float4 ShipSkyRows[3];
+    float4 MissionAmbient; // rgb: Phong ambient term added to every light sum
     MissionLight MissionLights[512];
 };
 float MissionVisibility(float3 eye,float3 normal) {
@@ -98,6 +99,7 @@ float3 MissionShade(float3 albedo,float3 eye,float3 normal,float3 emission,float
             highlights+=light.color*light.intensity*attenuation*ShipSkyRows[0].w*
                 ShipHighlight(control,n,v,l,light.type==1?1.0:(light.type==4?0.75:0.25));
     }
+    lighting+=MissionAmbient.rgb;
     // The compatibility foreground is sRGB; the presenter linearizes it once.
     float3 radiance=pow(max(albedo,0),2.2)*lighting+emission;
     float weight=0;float3 sky=0;

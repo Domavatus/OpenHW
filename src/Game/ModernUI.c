@@ -3563,7 +3563,8 @@ static bool32 muiExportVisualSettings(void)
     fprintf(stream, "generatedNormalStrengthPercent %d\n", mainGeneratedNormalStrengthPercent);
     fprintf(stream, "fxLightingStrengthPercent %d\n\n", mainFxLightingStrengthPercent);
     fprintf(stream, "[non_path_traced]\n");
-    fprintf(stream, "rasterGlowBrightnessPercent %d\n\n", mainRasterGlowBrightnessPercent);
+    fprintf(stream, "rasterGlowBrightnessPercent %d\n", mainRasterGlowBrightnessPercent);
+    fprintf(stream, "rasterAmbientPercent %d\n\n", mainRasterAmbientPercent);
     fprintf(stream, "[image_quality]\n");
     fprintf(stream, "brightnessPercent %d\n", opBrightnessVal);
     fprintf(stream, "displayGammaPercent %d\n", mainDisplayGammaPercent);
@@ -7396,6 +7397,7 @@ static void muiApplyRendererLive(void)
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
+    hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
     hwModernGraphicsSetOutputDitherStrength(
         (float)mainOutputDitherPercent / 100.0f);
 #endif
@@ -7465,6 +7467,9 @@ static void muiAdjustPath(sdword row, sdword direction)
         case 4:
             mainFxLightingStrengthPercent = muiClamp(
                 mainFxLightingStrengthPercent + direction * 10, 0, 200);
+            break;
+        case 5:
+            mainRasterAmbientPercent = muiClamp(mainRasterAmbientPercent + direction * 5, 0, 100);
             break;
     }
     muiApplyRendererLive();
@@ -7633,8 +7638,11 @@ static const char *muiPathValue(sdword row, char *buffer, size_t count)
         case 3:
             snprintf(buffer, count, "%d%%", mainGeneratedNormalStrengthPercent);
             return buffer;
-        default:
+        case 4:
             snprintf(buffer, count, "%d%%", mainFxLightingStrengthPercent);
+            return buffer;
+        default:
+            snprintf(buffer, count, "%d%%", mainRasterAmbientPercent);
             return buffer;
     }
 }
@@ -7816,7 +7824,7 @@ static void muiBuildVideoLayout(ModernUILayout *layout)
 {
     sdword index, top, height;
     muiBuildLayout(layout);
-    if (muiVideo.tab < 2) return;
+    if (muiVideo.tab == 0) return; /* Path tracing has six rows: use the tall layout. */
     top = layout->content.y0 + uiScaleSize(132);
     height = (layout->content.y1 - top - uiScaleSize(88)) / MUI_VIDEO_ROW_COUNT;
     for (index = 0; index < MUI_VIDEO_ROW_COUNT; ++index)
@@ -7841,13 +7849,13 @@ static void muiDrawVideo(regionhandle region)
     };
     static const char *labels[MUI_VIDEO_TAB_COUNT][MUI_VIDEO_ROW_COUNT] = {
         {"DISPLAY MODE", "OUTPUT RESOLUTION", "REFRESH RATE", "FRAME LIMIT", "INTERFACE SCALE", "GRAPHICS API"},
-        {"PATH TRACING", "LIGHT BOUNCES", "SAMPLES", "NORMAL MAP STRENGTH", "FX EMISSION"},
+        {"PATH TRACING", "LIGHT BOUNCES", "SAMPLES", "NORMAL MAP STRENGTH", "FX EMISSION", "AMBIENT LIGHT"},
         {"ANTI-ALIASING / UPSCALING", "BRIGHTNESS", "EFFECT DENSITY", "EFFECT BUDGET", "FRAME GENERATION", "TEXTURE RESOLUTION", "GAMMA"},
         {"CHROMATIC ABERRATION", "MOTION BLUR", "LUMINANCE FILM GRAIN", "GOD RAYS", "GOD RAY QUALITY", "BLOOM", "LENS FLARES"}
     };
     static const char *descriptions[MUI_VIDEO_TAB_COUNT][MUI_VIDEO_ROW_COUNT] = {
         {"Default: desktop-matched borderless", "Staged for the next launch", "Exclusive refresh is staged; borderless uses Windows timing", "Zero removes the limiter", "Staged; scales from resolution automatically", "DirectX 12 or native Vulkan; restart the game to apply"},
-        {"Native scene traversal and accumulated lighting", "1-6 bounces; default 3, higher values cost more GPU time", "New stochastic paths each frame", "LIF-derived micro-surface response", "Weapons, engines, beams, blasts and nav lights"},
+        {"Native scene traversal and accumulated lighting", "1-6 bounces; default 3, higher values cost more GPU time", "New stochastic paths each frame", "LIF-derived micro-surface response", "Weapons, engines, beams, blasts and nav lights", "Phong ambient fill on ships without path tracing; 0% keeps the authored lights"},
         {"Auto, native TAA, DLAA/DLSS, FSR or XeSS-SR full-scene reconstruction", "Final image brightness; default 30%", "Trails and impact complexity", "Maximum simultaneous effects", "Additional displayed frames; status reflects the active runtime", "Model DDS textures; long-edge limit, Ultra preserves source. Restart required.", "Midtone visibility; 1.00 neutral, higher brightens shadows"},
         {"Radial RGB lens separation", "Scene motion-vector blur; default off", "Response-controlled midtone grain; protected blacks/highlights", "On/Off; per-mission strength and color in Shift+F12", "Low / Medium / High / Ultra; Medium is the default", "Soft bright-scene glow; 0-400%, default 100%", "Occluded sunlight lens ghosts; independent of god rays"}
     };
@@ -7913,7 +7921,7 @@ static void muiDrawVideo(regionhandle region)
             layout.content.y0 + uiScaleSize(82), muiMuted,
             subheads[muiVideo.tab], muiBodyFont);
 
-    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : muiVideo.tab == 0 ? 6 : MUI_ROW_COUNT); ++index)
+    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : 6); ++index)
     {
         bool32 hovered = muiPointIn(&layout.rows[index], mouseX, mouseY);
         adjustable = TRUE;
@@ -8066,7 +8074,7 @@ static udword muiVideoProcess(regionhandle region, smemsize ID,
     }
 
     direction = (event == RPE_WheelUp) ? 1 : -1;
-    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : muiVideo.tab == 0 ? 6 : MUI_ROW_COUNT); ++index)
+    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : 6); ++index)
     {
         if (muiPointIn(&layout.rows[index], mouseX, mouseY))
         {

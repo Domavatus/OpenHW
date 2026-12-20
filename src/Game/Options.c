@@ -418,6 +418,7 @@ sdword opSaveDetailThresholdVal;
 udword opDetailThresholdVal = 100;
 sdword opSaveBrightnessVal;
 static sdword opSaveDisplayGammaPercent = 100;
+static sdword opSaveRasterAmbientPercent = 0;
 sdword opBrightnessVal = 30;
 sdword opNoLODVal = 0;
 sdword opSaveNoLODVal;
@@ -623,6 +624,7 @@ void opOptionsInit(void)
     mainLightingExposurePercent = min(
         max(mainLightingExposurePercent, 50), 200);
     mainRasterGlowBrightnessPercent = min(max(mainRasterGlowBrightnessPercent, 0), 200);
+    mainRasterAmbientPercent = min(max(mainRasterAmbientPercent, 0), 100);
     mainOutputDitherPercent = min(max(mainOutputDitherPercent, 0), 200);
     mainChromaticAberrationPercent = min(max(mainChromaticAberrationPercent, 0), 100);
     mainMotionBlurPercent = min(max(mainMotionBlurPercent, 0), 100);
@@ -1536,6 +1538,7 @@ void opRestoreSavedSettings(void)
     opSetDetailThreshold();
     opBrightnessVal = opSaveBrightnessVal;
     mainDisplayGammaPercent = opSaveDisplayGammaPercent;
+    mainRasterAmbientPercent = opSaveRasterAmbientPercent;
     shGammaSet(opBrightnessVal);
     mainRaytracing = opSaveRaytracing;
     mainFxLightingStrengthPercent = opSaveFxLightingStrengthPercent;
@@ -1595,6 +1598,7 @@ void opRestoreSavedSettings(void)
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
+    hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
     hwModernGraphicsSetOutputDitherStrength(
         (float)mainOutputDitherPercent / 100.0f);
 #endif
@@ -1892,6 +1896,7 @@ void opOptionsSaveSettings(void)
     opBrightnessVal = shGammaGet();
     opSaveBrightnessVal = opBrightnessVal;
     opSaveDisplayGammaPercent = mainDisplayGammaPercent;
+    opSaveRasterAmbientPercent = mainRasterAmbientPercent;
     opSaveNoLODVal = opNoLODVal;
     opSaveRaytracing = mainRaytracing;
     opSaveFxLightingStrengthPercent = mainFxLightingStrengthPercent;
@@ -2528,6 +2533,7 @@ void opUpdateVideoSettings(void)
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
+    hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
     hwModernGraphicsSetOutputDitherStrength(
         (float)mainOutputDitherPercent / 100.0f);
 #endif

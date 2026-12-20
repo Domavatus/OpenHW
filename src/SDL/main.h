@@ -129,6 +129,7 @@ extern sdword mainSkyAmbientLightingPercent;
 extern sdword mainSurfaceReflectivityPercent;
 extern sdword mainSurfaceRoughnessPercent;
 extern sdword mainRasterGlowBrightnessPercent;
+extern sdword mainRasterAmbientPercent;
 extern sdword mainLightingExposurePercent;
 extern sdword mainOutputDitherPercent;
 extern sdword mainDisplayGammaPercent;

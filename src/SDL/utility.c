@@ -698,6 +698,7 @@ scriptEntry utyOptionsList[] =
     {"surfaceReflectivity", scriptSetUdwordCB, &mainSurfaceReflectivityPercent},
     {"surfaceRoughness",    scriptSetUdwordCB, &mainSurfaceRoughnessPercent},
     {"rasterGlowBrightness", scriptSetUdwordCB, &mainRasterGlowBrightnessPercent},
+    {"rasterAmbient",       scriptSetUdwordCB, &mainRasterAmbientPercent},
     {"lightingExposure",    scriptSetUdwordCB, &mainLightingExposurePercent},
     {"chromaticAberration", scriptSetUdwordCB, &mainChromaticAberrationPercent},
     {"motionBlur",          scriptSetUdwordCB, &mainMotionBlurPercent},

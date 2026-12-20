@@ -11,6 +11,7 @@
 namespace hwlegacyd3d12
 {
 void setEmissionBrightness(float strength);
+void setMissionAmbient(float strength);
 void setEmissionSource(hwmodern::RasterEmissionDescribe describe,hwmodern::RasterEmissionRead read);
 void beginScene(const float view[16]);
 void endScene();

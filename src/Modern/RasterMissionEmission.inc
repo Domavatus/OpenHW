@@ -112,6 +112,10 @@ void bindMissionEmission(ID3D12Device*device,ID3D12GraphicsCommandList*list,cons
 void setEmissionBrightness(float strength) {
     missionEmissionBrightness=std::isfinite(strength)?std::max(0.0f,std::min(strength,2.0f)):1.0f;
 }
+// Linear ambient light added to every mission-lit surface (the menu's AMBIENT
+// LIGHT). Zero keeps the authored lights alone.
+float missionAmbient=0;
+void setMissionAmbient(float strength) {missionAmbient=std::isfinite(strength)?std::clamp(strength,0.0f,1.0f):0.0f;}
 // Gather every currently needed identity BEFORE eviction, including idle
 // engine maps. Camera returns must never discard a texture just before use.
 void prepareMissionEmissionResidency(ID3D12Device*device,size_t count) {

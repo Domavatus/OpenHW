@@ -10315,6 +10315,16 @@ extern "C" void hwModernGraphicsSetRasterGlowBrightness(float strength)
     requestedRasterGlowBrightness = std::isfinite(strength) ? std::max(0.0f, std::min(strength, 2.0f)) : 0.29f;
 }
 
+extern "C" void hwModernGraphicsSetRasterAmbient(float strength)
+{
+#ifdef HW_ENABLE_D3D12_NATIVE_RASTER
+    /* Linear light: full strength lifts unlit albedo to about a third. */
+    hwlegacyd3d12::setMissionAmbient(0.35f * strength);
+#else
+    (void)strength;
+#endif
+}
+
 extern "C" void hwModernGraphicsSetOutputDitherStrength(float strength)
 {
     requestedOutputDitherStrength = std::max(0.0f, std::min(strength, 2.0f));
@@ -11239,6 +11249,7 @@ extern "C" void hwModernGraphicsSetPostProcessingSettings(
 extern "C" void hwModernGraphicsSetGodRaySource(
     float, float, float, float, float, int) {}
 extern "C" void hwModernGraphicsSetRasterGlowBrightness(float) {}
+extern "C" void hwModernGraphicsSetRasterAmbient(float) {}
 extern "C" void hwModernGraphicsSetOutputDitherStrength(float) {}
 extern "C" void hwModernGraphicsEarlyInitialize(void) {}
 extern "C" void hwModernGraphicsBeginMapLightUpdate(void) {}
