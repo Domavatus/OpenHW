@@ -397,12 +397,12 @@ void verifyFleets()
         hwvulkan::bindingCache = true;
         require(images[0] == images[1], "cached bindings change the fleet image");
         auto residentImage = [&] { return capture([ships] { recordFleet(ships, 15, true); }, false, residentDraws, kFleetWidth, kFleetHeight); };
+        hwvulkan::shipInstancing = true;
         const auto resident = residentImage();
         const unsigned instanced = hwvulkan::lastFrameStats().instancedHulls;
         hwvulkan::shipInstancing = false;
         require(residentImage() == resident, "instanced hulls change the fleet image");
         require(hwvulkan::lastFrameStats().instancedHulls == 0, "instancing must be off when disabled");
-        hwvulkan::shipInstancing = true;
         require(instanced > 0, "repeated resident hulls must be instanced");
         auto coverage = [](const std::vector<unsigned char> &image) {
             std::vector<bool> lit(image.size() / 4);
@@ -607,7 +607,8 @@ int main(int argc, char **argv) try
                 hwvulkan::deferredUploads = v == 1;
                 return uploadFrame(count, iteration);
             });
-    hwvulkan::deferredUploads = hwvulkan::shipInstancing = true;
+    hwvulkan::deferredUploads = true;
+    hwvulkan::shipInstancing = false;
     hwvulkan::shutdown();
     require(hwvulkan::validationErrors == 0, "Vulkan validation errors");
     return 0;

@@ -55,8 +55,8 @@ extern bool persistentGeometry;
 // Record image uploads into one batch submitted ahead of the next frame. On unless
 // HW_VULKAN_DEFERRED_UPLOADS=0, which submits each upload and waits for the queue.
 extern bool deferredUploads;
-// Draw repeated opaque hulls as one instanced call each. On unless
-// HW_VULKAN_INSTANCING=0, which draws every hull on its own.
+// Draw repeated opaque hulls as one instanced call each. Off unless
+// HW_VULKAN_INSTANCING=1: in the game the grouping costs about what it saves.
 extern bool shipInstancing;
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);

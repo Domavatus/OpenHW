@@ -75,11 +75,14 @@ shadows when ray tracing is off; immediate Vulkan hulls kept their CPU shading.
 Repeated resident hulls are drawn as instances, grouped by the same rules as D3D12
 (`src/Modern/ShipRasterBatches.inc`): same mesh, material, lights and opaque state, no
 snapshot copy in between, and moved only past draws they cannot overlap on screen. The
-grouping is one pass over the frame's commands. `HW_VULKAN_INSTANCING=0` draws every
-hull on its own. In the raster benchmark the image is byte-identical either way. On
-Iris Xe, at the start of the first story mission 72 of about 580 draws became instances; grouping
-added 0.22 ms of preparation and saved 0.20 ms of recording. With 200 benchmark ships, 533 of 800 hull draws
-became instances, which also left the CPU time unchanged. Indirect drawing is not ported to Vulkan.
+grouping is one pass over the frame's commands. It is off by default;
+`HW_VULKAN_INSTANCING=1` turns it on. In the raster benchmark the image is byte-identical
+either way. On Iris Xe, at the start of the first story mission 72 of about 580 draws became
+instances; grouping added 0.22 ms of preparation and saved 0.20 ms of recording. With 200
+benchmark ships, 533 of 800 hull draws became instances, which also left the CPU time
+unchanged. In the same mission with about 80 more ships, instancing cut the draws from 1404
+to 1026 but grouping took about 1 ms, so preparation and recording rose from 5.8 to 6.1 ms;
+the frame time did not change. Indirect drawing is not ported to Vulkan.
 
 Texture and material uploads are recorded into one batch that the next frame submits
 ahead of its own commands. Their staging buffers and images are released after that

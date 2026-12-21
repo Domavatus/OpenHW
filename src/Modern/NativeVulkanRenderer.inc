@@ -714,7 +714,7 @@ static double elapsedMs(std::chrono::steady_clock::time_point from){return std::
 FrameStats lastFrameStats(){return nativeLastFrameStats;}
 bool bindingCache=[]{const char*v=std::getenv("HW_VULKAN_BIND_CACHE");return !v||v[0]!='0';}();
 bool deferredUploads=[]{const char*v=std::getenv("HW_VULKAN_DEFERRED_UPLOADS");return !v||v[0]!='0';}();
-bool shipInstancing=[]{const char*v=std::getenv("HW_VULKAN_INSTANCING");return !v||v[0]!='0';}();
+bool shipInstancing=[]{const char*v=std::getenv("HW_VULKAN_INSTANCING");return v&&v[0]=='1';}();
 bool persistentGeometry=[]{const char*v=std::getenv("HW_VULKAN_PERSISTENT_GEOMETRY");return !v||v[0]!='0';}();
 // With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
 // Gives each immutable run drawn this frame a device-local buffer, created on
