@@ -128,7 +128,12 @@ the final pass from 16 ms to 11.8 ms. `HW_DUST_FULL_CANDIDATE_SCAN=1` restores t
 Most of the remaining dust time is the noise evaluated at each step of the ray march: about
 9.7 ms of the 12.5 ms screen-space pass, and most of the 4.6 ms spent re-marching cloud edges at
 full resolution in the final pass. Reducing it means fewer steps or lower resolution, which
-changes the image.
+changes the image. Video → Post effects → DUST QUALITY offers that choice (`dustQuality` in
+`Homeworld.cfg` or `/dustQuality 0-2`; High, the default, keeps the full image). Medium filters
+cloud edges from the quarter-resolution field instead of re-marching them; Low also halves the
+ray-march steps and drops the native-resolution detail of harvestable dust. At the same mission
+start the screen-space and final passes took 13.7 + 13.1 ms on High, 14.6 + 7.5 ms on Medium
+and 6.9 + 6.5 ms on Low (one run each, with some thermal variation).
 
 ## Not available on Linux
 

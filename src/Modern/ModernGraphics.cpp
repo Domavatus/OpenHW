@@ -43,6 +43,7 @@
 static HWModernCloudRenderSettings cloudRenderSettings = hwModernCloudRenderSettingsDefaults();
 static float cloudSimulationTime = 0.0f;
 static int requestedGodRayQuality = 1;
+static int requestedDustQuality = 2;
 
 extern "C" void hwModernGraphicsSetGodRayQuality(int quality)
 {
@@ -51,6 +52,10 @@ extern "C" void hwModernGraphicsSetGodRayQuality(int quality)
 extern "C" int hwModernGraphicsGetGodRayQuality(void)
 {
     return requestedGodRayQuality;
+}
+extern "C" void hwModernGraphicsSetDustQuality(int quality)
+{
+    requestedDustQuality = std::clamp(quality, 0, 2);
 }
 
 extern "C" void hwModernGraphicsGetCloudRenderSettings(HWModernCloudRenderSettings *settings)
@@ -513,6 +518,12 @@ struct VertexOutput
     float4 position : SV_Position;
     float2 texcoord : TEXCOORD0;
 };
+
+// Bits 1-2 of DustRenderEnabled: 0 High, 1 Medium, 2 Low dust quality.
+uint DustQualityReduction()
+{
+    return (DustRenderEnabled >> 1u) & 3u;
+}
 
 VertexOutput PresentVS(uint vertexId : SV_VertexID)
 {
@@ -2448,6 +2459,7 @@ float3 ApplyVolumetricDust(float2 uv, float3 scene, bool forceDirect,
         // settings caused by hitting the budget before the slider reaches 10.
         uint segmentCount = (uint)clamp(ceil(64.0 *
             OpenMWCloudSamplingFactor(volume.openmwControl.x * 0.62125674)), 24.0, 256.0);
+        if (DustQualityReduction() >= 2u) segmentCount = max(12u, segmentCount / 2u);
         float extinctionCoefficient = max(0.00001,
             volume.absorption + volume.scattering) * 0.00034 * DustMaterialCoefficientScale(volume);
         float segmentStart = startDistance;
@@ -2582,7 +2594,7 @@ float4 FilteredDustScreen(float2 uv)
                 intersectsMedium = true;
                 // Bit 1 of enabled is runtime-only harvestable classification.
                 // Keep harvestable dust native-detail and preserve edge repair.
-                if ((volume.enabled&2u)!=0u)
+                if ((volume.enabled&2u)!=0u && DustQualityReduction() < 2u)
                 {
                     float transmission;
                     float3 scattering=ApplyVolumetricDust(uv,0.0,true,transmission);
@@ -2680,7 +2692,8 @@ float4 FilteredDustScreen(float2 uv)
         total += sampleValue * weight;
         totalWeight += weight;
     }
-    if (!resolveNativeEdge && totalWeight > 0.0001) return total / totalWeight;
+    if ((!resolveNativeEdge || DustQualityReduction() >= 1u) && totalWeight > 0.0001)
+        return total / totalWeight;
     // Thin geometry can have no compatible low-resolution sample. Resolve
     // just that pixel rather than borrowing fog from behind the object.
     float transmission;
@@ -4867,7 +4880,8 @@ void prepareVolumetricDustFrame(PresenterConstants &constants,hwmodern::Composit
     constants.dustVolumeCount = volumeCount;
     constants.dustLightCount = lightCount;
     constants.dustWakeCount = wakeCount;
-    constants.dustRenderEnabled = volumeCount > 0 || atmosphereRequested ? 1u : 0u;
+    constants.dustRenderEnabled = volumeCount > 0 || atmosphereRequested
+        ? 1u | (static_cast<unsigned int>(2 - requestedDustQuality) << 1u) : 0u;
     presenter.lastDustVolumeCount = volumeCount;
     presenter.lastDustLightCount = lightCount;
     presenter.lastDustWakeCount = wakeCount;

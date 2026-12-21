@@ -705,6 +705,7 @@ scriptEntry utyOptionsList[] =
     {"filmGrain",           scriptSetUdwordCB, &mainFilmGrainPercent},
     {"godRays",             scriptSetUdwordCB, &mainGodRaysPercent},
     {"godRayQuality",       scriptSetUdwordCB, &mainGodRayQuality},
+    {"dustQuality",         scriptSetUdwordCB, &mainDustQuality},
     {"bloom",               scriptSetUdwordCB, &mainBloomPercent},
     {"lensFlares",          scriptSetUdwordCB, &mainLensFlares},
     {"textureResolution",   scriptSetUdwordCB, &mainTextureResolution},

@@ -22,6 +22,7 @@ def generate():
         'frameGeneration':['Off','Automatic','NVIDIA (not implemented)','AMD FSR 2x (recommended)','Intel (not implemented)'],
         'textureResolution':['Low / 512','Medium / 1024','High / 2048','Ultra / original source'],
         'godRayQuality':['Low','Medium','High','Ultra'],
+        'dustQuality':['Low','Medium','High'],
         'language':['English','French','German','Spanish','Italian'],
         'keyboardLayout':['Windows / automatic','US QWERTY / physical keys','French AZERTY','German QWERTZ','Spanish QWERTY','Italian QWERTY','US Dvorak'],
         'StartingResourceFleet':['Mission default','At least 3 collectors and 2 controllers'],
@@ -30,7 +31,7 @@ def generate():
         'effectsLevel':['High','Low','Custom'],
     }
     groups={'init options':'Graphics','graphics options':'Graphics / classic effects','sound options':'Audio','input options':'Keyboard & mouse','player preferences':'Player & language','single player':'Gameplay','multiplayer options':'Skirmish','New HWSDL Options':'Gameplay'}
-    defaults.update(vSync='1',godRayQuality='1',frameRateLimit='0',keyboardLayout='0',voiceLanguage='0',StartingResourceFleet='0')
+    defaults.update(vSync='1',godRayQuality='1',dustQuality='2',frameRateLimit='0',keyboardLayout='0',voiceLanguage='0',StartingResourceFleet='0')
     rows=[]; group='Graphics'
     for match in re.finditer(r'\{"([^"\n]*)",\s*(script\w+),\s*&([^}]+)\}',table):
         key,kind,variable=match.groups()

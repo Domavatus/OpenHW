@@ -138,6 +138,7 @@ extern sdword mainMotionBlurPercent;
 extern sdword mainFilmGrainPercent;
 extern sdword mainGodRaysPercent;
 extern sdword mainGodRayQuality;
+extern sdword mainDustQuality;
 extern sdword mainLensFlares;
 extern sdword mainBloomPercent;
 extern sdword mainShadowStrengthPercent;

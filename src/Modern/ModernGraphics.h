@@ -412,6 +412,10 @@ void hwModernGraphicsSetPostProcessingSettings(
    Quality is independent of the enabled state and authored strength/color. */
 void hwModernGraphicsSetGodRayQuality(int quality);
 int hwModernGraphicsGetGodRayQuality(void);
+/* Volumetric dust preset: 0 Low, 1 Medium, 2 High (default, full detail).
+   Medium filters cloud edges from the quarter-resolution field; Low also
+   halves the ray-march steps and drops native harvestable-dust detail. */
+void hwModernGraphicsSetDustQuality(int quality);
 void hwModernGraphicsSetDisplayControls(float brightness, float gamma);
 void hwModernGraphicsSetLensFlaresEnabled(int enabled);
 /* Supplies the projected screen-space position and color of the one

@@ -16,6 +16,7 @@ Choose **Graphics API** on the Launcher home screen and start the game again. **
 | Instanced opaque hulls (Vulkan: `HW_VULKAN_INSTANCING=1` enables) | Default (shared grouping, now one pass) | Off by default: image-identical in the Linux raster benchmark, but in a dense mission the grouping cost what it saved; no indirect drawing |
 | Texture uploads without queue waits (`HW_VULKAN_DEFERRED_UPLOADS=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark |
 | Shortened dust candidate scan in the final composite (`HW_DUST_FULL_CANDIDATE_SCAN=1` disables) | Default (shared shader); not yet verified on Windows | Default; stops at the first cloud hit when no harvestable dust is present, the result is the same; 4.3 ms less GPU time per frame at the start of the first story mission on Iris Xe
+| Dust quality (Video → Post effects → DUST QUALITY, `dustQuality` in `Homeworld.cfg`, default High) | Available (shared shader); not yet verified on Windows | Available; Medium filters cloud edges from the quarter-resolution field, Low also halves the ray-march steps and drops native harvestable-dust detail
 | Batched sensor points (`HW_BATCH_POINTS=1`, off by default) | Untested; uses the shared recorder | Experimental; verified pixel-identical in the Linux point benchmark |
 
 The current presentation paths expose AMD FSR for frame generation. NVIDIA DLSS and Intel XeSS upscaling are separate from their vendors’ frame-generation features.

@@ -436,6 +436,7 @@ static sdword opSaveMotionBlurPercent;
 static sdword opSaveFilmGrainPercent;
 static sdword opSaveGodRaysPercent;
 static sdword opSaveGodRayQuality;
+static sdword opSaveDustQuality;
 static sdword opSaveLensFlares;
 static sdword opSaveBloomPercent;
 
@@ -631,6 +632,7 @@ void opOptionsInit(void)
     mainFilmGrainPercent = min(max(mainFilmGrainPercent, 0), 100);
     mainGodRaysPercent = mainGodRaysPercent > 0 ? 100 : 0;
     mainGodRayQuality = min(max(mainGodRayQuality, 0), 3);
+    mainDustQuality = min(max(mainDustQuality, 0), 2);
     mainLensFlares = mainLensFlares != 0;
     mainBloomPercent = min(max(mainBloomPercent, 0), 400);
     mainShadowStrengthPercent = min(max(mainShadowStrengthPercent, 0), 200);
@@ -1555,6 +1557,7 @@ void opRestoreSavedSettings(void)
     mainFilmGrainPercent = opSaveFilmGrainPercent;
     mainGodRaysPercent = opSaveGodRaysPercent;
     mainGodRayQuality = opSaveGodRayQuality;
+    mainDustQuality = opSaveDustQuality;
     mainLensFlares = opSaveLensFlares;
     mainBloomPercent = opSaveBloomPercent;
     opNoLODVal = mainRaytracing;
@@ -1596,6 +1599,7 @@ void opRestoreSavedSettings(void)
         (float)mainGodRaysPercent / 100.0f,
         (float)mainBloomPercent / 100.0f);
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
+    hwModernGraphicsSetDustQuality(mainDustQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
     hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
@@ -1913,6 +1917,7 @@ void opOptionsSaveSettings(void)
     opSaveFilmGrainPercent = mainFilmGrainPercent;
     opSaveGodRaysPercent = mainGodRaysPercent;
     opSaveGodRayQuality = mainGodRayQuality;
+    opSaveDustQuality = mainDustQuality;
     opSaveLensFlares = mainLensFlares;
     opSaveBloomPercent = mainBloomPercent;
     opSaveNumEffects = opNumEffects;
@@ -2531,6 +2536,7 @@ void opUpdateVideoSettings(void)
         (float)mainGodRaysPercent / 100.0f,
         (float)mainBloomPercent / 100.0f);
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
+    hwModernGraphicsSetDustQuality(mainDustQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
     hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);

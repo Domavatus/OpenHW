@@ -99,7 +99,7 @@ static void muiEditorColorBringToFront(void);
 #define MUI_COLOR_TAB_COUNT 7
 #define MUI_ROW_COUNT 5
 #define MUI_AUDIO_ROW_COUNT 6
-#define MUI_VIDEO_ROW_COUNT 7
+#define MUI_VIDEO_ROW_COUNT 8
 #define MUI_GAMEPLAY_ROW_COUNT 13
 #ifndef MIN2
 #define MIN2(a,b) ((a)<(b)?(a):(b))
@@ -3577,6 +3577,7 @@ static bool32 muiExportVisualSettings(void)
     fprintf(stream, "filmGrainPercent %d\n", mainFilmGrainPercent);
     fprintf(stream, "godRaysPercent %d\n", mainGodRaysPercent);
     fprintf(stream, "godRayQuality %d\n", mainGodRayQuality);
+    fprintf(stream, "dustQuality %d\n", mainDustQuality);
     fprintf(stream, "lensFlares %d\n", mainLensFlares);
     fprintf(stream, "bloomPercent %d\n\n", mainBloomPercent);
     fprintf(stream, "# Shift+F12 mission tuning is saved in RTXExports/Missions/MissionNN.rtxlight.\n\n");
@@ -7396,6 +7397,7 @@ static void muiApplyRendererLive(void)
         (float)mainGodRaysPercent / 100.0f,
         (float)mainBloomPercent / 100.0f);
     hwModernGraphicsSetGodRayQuality(mainGodRayQuality);
+    hwModernGraphicsSetDustQuality(mainDustQuality);
     hwModernGraphicsSetLensFlaresEnabled(mainLensFlares);
     hwModernGraphicsSetRasterGlowBrightness(mainRasterGlowBrightnessPercent / 100.0f);
     hwModernGraphicsSetRasterAmbient(mainRasterAmbientPercent / 100.0f);
@@ -7534,6 +7536,9 @@ static void muiAdjustPost(sdword row, sdword direction)
             break;
         case 6:
             mainLensFlares = !mainLensFlares;
+            break;
+        case 7:
+            mainDustQuality = (muiClamp(mainDustQuality, 0, 2) + direction + 3) % 3;
             break;
         default:
             mainBloomPercent = muiClamp(
@@ -7776,6 +7781,10 @@ static const char *muiPostValue(sdword row, char *buffer, size_t count)
         return quality[muiClamp(mainGodRayQuality, 0, 3)];
     }
     if (row == 6) return mainLensFlares ? "ON" : "OFF";
+    if (row == 7) {
+        static const char *quality[] = {"LOW", "MEDIUM", "HIGH"};
+        return quality[muiClamp(mainDustQuality, 0, 2)];
+    }
     sdword value = 0;
     switch (row)
     {
@@ -7821,14 +7830,20 @@ static void muiDrawVideoRow(const rectangle *rect, const char *label,
     primLine2(rect->x0, rect->y1, rect->x1, rect->y1, muiLineSoft);
 }
 
+static sdword muiVideoRowCount(void)
+{
+    static const sdword counts[MUI_VIDEO_TAB_COUNT] = {6, 6, 7, 8};
+    return counts[muiVideo.tab];
+}
+
 static void muiBuildVideoLayout(ModernUILayout *layout)
 {
     sdword index, top, height;
     muiBuildLayout(layout);
     if (muiVideo.tab == 0) return; /* Path tracing has six rows: use the tall layout. */
     top = layout->content.y0 + uiScaleSize(132);
-    height = (layout->content.y1 - top - uiScaleSize(88)) / MUI_VIDEO_ROW_COUNT;
-    for (index = 0; index < MUI_VIDEO_ROW_COUNT; ++index)
+    height = (layout->content.y1 - top - uiScaleSize(88)) / (muiVideoRowCount() > 7 ? muiVideoRowCount() : 7);
+    for (index = 0; index < muiVideoRowCount(); ++index)
         layout->rows[index] = muiRect(layout->content.x0 + uiScaleSize(22),
             top + index * height, layout->content.x1 - uiScaleSize(22),
             top + (index + 1) * height - uiScaleSize(4));
@@ -7852,13 +7867,13 @@ static void muiDrawVideo(regionhandle region)
         {"DISPLAY MODE", "OUTPUT RESOLUTION", "REFRESH RATE", "FRAME LIMIT", "INTERFACE SCALE", "GRAPHICS API"},
         {"PATH TRACING", "LIGHT BOUNCES", "SAMPLES", "NORMAL MAP STRENGTH", "FX EMISSION", "AMBIENT LIGHT"},
         {"ANTI-ALIASING / UPSCALING", "BRIGHTNESS", "EFFECT DENSITY", "EFFECT BUDGET", "FRAME GENERATION", "TEXTURE RESOLUTION", "GAMMA"},
-        {"CHROMATIC ABERRATION", "MOTION BLUR", "LUMINANCE FILM GRAIN", "GOD RAYS", "GOD RAY QUALITY", "BLOOM", "LENS FLARES"}
+        {"CHROMATIC ABERRATION", "MOTION BLUR", "LUMINANCE FILM GRAIN", "GOD RAYS", "GOD RAY QUALITY", "BLOOM", "LENS FLARES", "DUST QUALITY"}
     };
     static const char *descriptions[MUI_VIDEO_TAB_COUNT][MUI_VIDEO_ROW_COUNT] = {
         {"Default: desktop-matched borderless", "Staged for the next launch", "Exclusive refresh is staged; borderless uses Windows timing", "Zero removes the limiter", "Staged; scales from resolution automatically", "DirectX 12 or native Vulkan; restart the game to apply"},
         {"Native scene traversal and accumulated lighting", "1-6 bounces; default 3, higher values cost more GPU time", "New stochastic paths each frame", "LIF-derived micro-surface response", "Weapons, engines, beams, blasts and nav lights", "Phong ambient fill on ships without path tracing; 0% keeps the authored lights"},
         {"Auto, native TAA, DLAA/DLSS, FSR or XeSS-SR full-scene reconstruction", "Final image brightness; default 30%", "Trails and impact complexity", "Maximum simultaneous effects", "Additional displayed frames; status reflects the active runtime", "Model DDS textures; long-edge limit, Ultra preserves source. Restart required.", "Midtone visibility; 1.00 neutral, higher brightens shadows"},
-        {"Radial RGB lens separation", "Scene motion-vector blur; default off", "Response-controlled midtone grain; protected blacks/highlights", "On/Off; per-mission strength and color in Shift+F12", "Low / Medium / High / Ultra; Medium is the default", "Soft bright-scene glow; 0-400%, default 100%", "Occluded sunlight lens ghosts; independent of god rays"}
+        {"Radial RGB lens separation", "Scene motion-vector blur; default off", "Response-controlled midtone grain; protected blacks/highlights", "On/Off; per-mission strength and color in Shift+F12", "Low / Medium / High / Ultra; Medium is the default", "Soft bright-scene glow; 0-400%, default 100%", "Occluded sunlight lens ghosts; independent of god rays", "Low / Medium / High; High is the default, lower settings soften cloud edges and detail"}
     };
     ModernUILayout layout;
     rectangle marker;
@@ -7922,7 +7937,7 @@ static void muiDrawVideo(regionhandle region)
             layout.content.y0 + uiScaleSize(82), muiMuted,
             subheads[muiVideo.tab], muiBodyFont);
 
-    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : 6); ++index)
+    for (index = 0; index < muiVideoRowCount(); ++index)
     {
         bool32 hovered = muiPointIn(&layout.rows[index], mouseX, mouseY);
         adjustable = TRUE;
@@ -8075,7 +8090,7 @@ static udword muiVideoProcess(regionhandle region, smemsize ID,
     }
 
     direction = (event == RPE_WheelUp) ? 1 : -1;
-    for (index = 0; index < (muiVideo.tab >= 2 ? MUI_VIDEO_ROW_COUNT : 6); ++index)
+    for (index = 0; index < muiVideoRowCount(); ++index)
     {
         if (muiPointIn(&layout.rows[index], mouseX, mouseY))
         {
