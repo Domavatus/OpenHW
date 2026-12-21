@@ -121,6 +121,15 @@ GPU 35 to 40 ms. The frame is bound by the GPU. Moving visibility or LOD to comp
 or splitting preparation into parallel jobs, would not shorten it, so neither is implemented.
 The full-screen dust and final passes are where frame time can be gained.
 
+In the final composite, each pixel looked for harvestable dust among all the clouds its
+screen tile can contain, even when the scene had none. It now stops at the first cloud on its
+ray when no harvestable dust is present; the result is the same. At the mission start this took
+the final pass from 16 ms to 11.8 ms. `HW_DUST_FULL_CANDIDATE_SCAN=1` restores the full scan.
+Most of the remaining dust time is the noise evaluated at each step of the ray march: about
+9.7 ms of the 12.5 ms screen-space pass, and most of the 4.6 ms spent re-marching cloud edges at
+full resolution in the final pass. Reducing it means fewer steps or lower resolution, which
+changes the image.
+
 ## Not available on Linux
 
 - DLSS, XeSS, FSR and frame generation; anti-aliasing resolves to FXAA

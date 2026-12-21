@@ -2563,7 +2563,8 @@ float4 FilteredDustScreen(float2 uv)
     uint2 nativeTile = min(uint2(saturate(uv)*float2(16,9)),uint2(15,8));
     uint nativeTileBase = (nativeTile.y*16u+nativeTile.x)*8u;
     bool intersectsMedium = false;
-    [loop] for (uint word=0u;word<8u;++word)
+    bool scanComplete = false;
+    [loop] for (uint word=0u;word<8u && !scanComplete;++word)
     {
         uint candidates= DustTileMasks[nativeTileBase+word];
         [loop] while(candidates!=0u)
@@ -2587,6 +2588,9 @@ float4 FilteredDustScreen(float2 uv)
                     float3 scattering=ApplyVolumetricDust(uv,0.0,true,transmission);
                     return float4(scattering,transmission);
                 }
+                // Bit 2: some harvestable volume is present this frame. Without
+                // one, the remaining candidates cannot change the result.
+                if ((volume.enabled&4u)==0u) { scanComplete = true; break; }
             }
         }
     }
@@ -4694,11 +4698,21 @@ void prepareVolumetricDustFrame(PresenterConstants &constants,hwmodern::Composit
        axis-aligned grid preparation and upload only the per-volume invariants. */
     const bool useWorldCache = dustWorldCacheRequested();
     float finestRequestedCellSize = 520.0f;
+    /* Runtime bit 2 tells the presenter that a harvestable volume exists, so
+       its per-pixel candidate scan cannot stop at the first hit. */
+    static const bool fullCandidateScan = [] {
+        const char *value = std::getenv("HW_DUST_FULL_CANDIDATE_SCAN");
+        return value && value[0] == '1';
+    }();
+    bool harvestablePresent = fullCandidateScan;
+    for (unsigned int volumeIndex = 0; volumeIndex < volumeCount; ++volumeIndex)
+        harvestablePresent |= (volumetricDustScratch[volumeIndex].enabled & 2u) != 0u;
     for (unsigned int volumeIndex = 0; volumeIndex < volumeCount; ++volumeIndex)
     {
         const HWModernVolumetricDustVolume &volume =
             volumetricDustScratch[volumeIndex];
         volumetricDustPrecomputeVolume(volume, frame.mappedDustVolumes[volumeIndex]);
+        if (harvestablePresent) frame.mappedDustVolumes[volumeIndex].enabled |= 4u;
         if (!useWorldCache) continue;
         const float scale = std::max(volume.noiseScale, 0.000005f);
         const float featureSize = 1.0f / (scale * 1.65f);
