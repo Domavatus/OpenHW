@@ -174,6 +174,54 @@ extern "C" HWRenderCpuPhase hwRenderCpuSwitch(HWRenderCpuPhase next)
         renderCpuFrame.switchTo(next, RenderCpuClock::now());
     return previous;
 }
+
+#if defined(HW_ENABLE_VULKAN)
+namespace {
+/* With HW_VULKAN_STATS=1, the main-thread phases of Vulkan frames, averaged over
+   120 frames. "frame" spans begin to begin, so "outside" is simulation, input and
+   everything else the renderer does not see. RasterReplay is hwvulkan::present. */
+struct VulkanCpuWindow
+{
+    bool enabled = [] { const char *v = std::getenv("HW_VULKAN_STATS"); return v && v[0] == '1'; }();
+    std::array<RenderCpuClock::duration, HWRenderCpuPhaseCount> elapsed = {};
+    RenderCpuClock::duration frames = {};
+    RenderCpuClock::time_point lastBegin = {};
+    unsigned count = 0;
+
+    void begin()
+    {
+        if (!enabled) return;
+        const auto now = RenderCpuClock::now();
+        if (renderCpuFrame.phase != HWRenderCpuPhaseCount) end();
+        if (lastBegin != RenderCpuClock::time_point{}) frames += now - lastBegin;
+        lastBegin = now;
+        renderCpuFrame = {HWRenderCpuLegacyFrame, now, {}};
+    }
+    void end()
+    {
+        if (!enabled || renderCpuFrame.phase == HWRenderCpuPhaseCount) return;
+        renderCpuFrame.switchTo(HWRenderCpuPhaseCount, RenderCpuClock::now());
+        for (size_t i = 0; i < elapsed.size(); ++i) elapsed[i] += renderCpuFrame.elapsed[i];
+        if (++count < 120) return;
+        static constexpr const char *names[] = {
+#define HW_RENDER_CPU_LABEL(name) #name,
+            HW_RENDER_CPU_PHASES(HW_RENDER_CPU_LABEL)
+#undef HW_RENDER_CPU_LABEL
+        };
+        const auto ms = [this](RenderCpuClock::duration t) {
+            return std::chrono::duration<double, std::milli>(t).count() / count; };
+        double inside = 0;
+        for (const auto &t : elapsed) inside += ms(t);
+        std::fprintf(stderr, "[RenderCPU] %u frames: frame=%.3f outside=%.3f", count,
+            ms(frames), ms(frames) - inside);
+        for (size_t i = 0; i < elapsed.size(); ++i)
+            if (elapsed[i].count()) std::fprintf(stderr, " %s=%.3f", names[i], ms(elapsed[i]));
+        std::fputc('\n', stderr);
+        *this = VulkanCpuWindow{enabled, {}, {}, lastBegin, 0};
+    }
+} vulkanCpuWindow;
+}
+#endif
 #endif
 
 static hwmodern::PresentedFrameRate presentedFrameRate;
@@ -7276,6 +7324,9 @@ extern "C" void hwModernGraphicsBeginFrame(unsigned int width,
         hwmodern::raytracingBeginFrame();
         hwlegacyd3d12::setFrameGenerationGuidesEnabled(raytracingRequested,
             requestedFrameGenerationMode!=HW_MODERN_FRAME_GENERATION_OFF);
+#if HW_ENABLE_DIAGNOSTICS && defined(HW_ENABLE_D3D12_BACKEND)
+        vulkanCpuWindow.begin();
+#endif
         hwvulkan::beginFrame(width,height);
         if(!hwvulkan::active())reportNativeGraphicsFailure();
         presenter.width=width;presenter.height=height;presenter.dustScreenWidth=(width+3)/4;presenter.dustScreenHeight=(height+3)/4;
@@ -8646,7 +8697,12 @@ extern "C" void hwModernGraphicsEndFrame(void)
         if(raytracingRequested&&hwvulkan::raytracingSupported()&&hwmodern::raySceneSnapshot(rays,mapLightEmitters.data(),unsigned(mapLightEmitters.size()),dynamicLightEmitters.data(),unsigned(dynamicLightEmitters.size())))
             hwvulkan::setRayScene(&rays,hwmodern::raySceneReadMaterial);
         const auto nativeBefore=hwvulkan::presentedFrames();
-        if (hwvulkan::present()){
+        HW_RENDER_CPU_SET(HWRenderCpuRasterReplay);
+        const bool presented=hwvulkan::present();
+#if HW_ENABLE_DIAGNOSTICS && defined(HW_ENABLE_D3D12_BACKEND)
+        vulkanCpuWindow.end();
+#endif
+        if (presented){
             if(hwvulkan::rayFrameSubmitted())hwmodern::raySceneCommitSnapshot(rays);
             const auto nativeAfter=hwvulkan::presentedFrames();
             const unsigned shown=nativeAfter>=nativeBefore&&nativeAfter-nativeBefore<1024?unsigned(nativeAfter-nativeBefore):1u;

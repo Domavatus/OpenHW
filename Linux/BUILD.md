@@ -99,6 +99,25 @@ about 7 µs on Iris Xe. `HW_VULKAN_HEADLESS=1` renders through
 `VK_EXT_headless_surface` while the SDL window still takes input, so a GPU that cannot
 present to the current X server (for example under Xvfb) can still be measured.
 
+With `HW_VULKAN_STATS=1` a `[RenderCPU]` line follows for the same frames. It gives the
+main thread's mean milliseconds per frame: `frame` from one frame's start to the next,
+`outside` for the time the renderer does not see (simulation, input), and the phases of
+`src/Modern/RenderCpuTimings.h` that ran. `LegacyFrame` includes waiting for a free frame
+in flight; `RasterReplay` is the whole of `hwvulkan::present`, including waits for the GPU.
+
+### Where the frame time goes
+
+Measured on Iris Xe at 1280×800 in the first story mission, without ray tracing. At the
+start, the game's own work (scene walk, visibility, LOD and the legacy GL calls) took about
+0.75 ms per frame; frustum tests and LOD selection (`WorldObjects`) took 0.006 ms. Vulkan
+preparation and recording took 3.2 ms, and the GPU about 30 ms, of which the screen-space dust
+pass took 12.5 ms and the final composite 16 ms. With about 80 more ships, the game's ship
+phases took about 0.7 ms, Vulkan preparation and recording 6 ms (preparation: instance grouping
+when enabled 1 ms, lighting 0.5 ms, composite 0.5 ms, texture residency about 0.8 ms) and the
+GPU 35 to 40 ms. The frame is bound by the GPU. Moving visibility or LOD to compute shaders,
+or splitting preparation into parallel jobs, would not shorten it, so neither is implemented.
+The full-screen dust and final passes are where frame time can be gained.
+
 ## Not available on Linux
 
 - DLSS, XeSS, FSR and frame generation; anti-aliasing resolves to FXAA
