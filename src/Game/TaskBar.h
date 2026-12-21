@@ -120,6 +120,7 @@ extern bool32 tbDisable;
 //startup/shutdown
 void tbStartup(void);
 void tbShutdown(void);
+void tbResolutionChange(void);
 void tbCycleHudMode(void);
 bool32 tbFullHudVisible(void);
 void PossiblyResetTaskbar(void);

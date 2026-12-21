@@ -5257,6 +5257,8 @@ bool32 utyChangeResolution(sdword width, sdword height, sdword depth) {
     //reposition the info overlay regions
     ioResolutionChange();
 
+    tbResolutionChange();
+
     return TRUE;
 }
 

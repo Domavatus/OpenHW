@@ -1329,9 +1329,26 @@ void tbShutdown(void)
         regRegionDelete(tbBaseRegion);                      //delete the base region and everything thereunder
     }
     regRegionDelete(tbBumperRegion);
+    tbBumperRegion = tbBaseRegion = NULL;
 //    feScreensDelete(tbFileHeader);                          //free the fe screen
 
     //uicListCleanUp(tbListWindow);
+}
+
+/* The bar's live regions are laid out once, for the window size at startup.
+   After a resize rebuild them from the rescaled screen atoms, keeping the HUD
+   mode; tbEnsurePersistentInfo attaches the new bar on the next frame. */
+void tbResolutionChange(void)
+{
+    sdword hudMode = tbHudMode;
+
+    if (tbBumperRegion == NULL)
+    {
+        return;
+    }
+    tbShutdown();
+    tbStartup();
+    tbHudMode = hudMode;
 }
 
 /*-----------------------------------------------------------------------------
