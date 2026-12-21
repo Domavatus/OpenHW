@@ -1505,6 +1505,9 @@ void mrKeyRelease(sdword ID)
 {
     MaxSelection tempSelection;
 
+    /* While piloting, releases must not trigger RTS shortcuts (Z, etc.). */
+    if (shipPilotActive())
+        return;
     if (ID == YKEY && mrHasSelectedWorker())
         return;
 

@@ -436,6 +436,8 @@ bool32 shipPilotMouse(udword event,udword data)
 {
     sdword x=mouseCursorX(),y=mouseCursorY();
     bool32 button=x>=MAIN_WindowWidth-80 && x<MAIN_WindowWidth-16 && y>=180 && y<244;
+    /* The main region passes keys here too; they belong to shipPilotKey. */
+    if(event==RPE_KeyDown || event==RPE_KeyUp) return FALSE;
     if(!shipPilotActive())
     {
         if(x>=MAIN_WindowWidth-80 && x<MAIN_WindowWidth-16 && y>=108 && y<172 && shipPilotCommandAvailable())
