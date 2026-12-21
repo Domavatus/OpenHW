@@ -164,7 +164,8 @@ def main():
     build.header("VulkanFullRasterShaders.h", [
         build.compile(name, entry, stage + "_6_0", path, *UNKNOWN, *POSITION_W, *SAMPLERS_32, *extra)
         for name, entry, stage, extra in (
-            ("FullVS", "LegacyVS", "vs", vertex), ("FullPS", "LegacyPS", "ps", []),
+            ("FullVS", "LegacyVS", "vs", vertex), ("FullInstanceVS", "LegacyShipInstanceVS", "vs", vertex),
+            ("FullPS", "LegacyPS", "ps", []),
             ("LitPS", "LegacyPS", "ps", lit), ("FullShadowVS", "MissionShadowVS", "vs", vertex),
             ("FullShadowPS", "MissionShadowPS", "ps", []), ("EffectPS", "LegacyEffectPS", "ps", []),
             ("LitEffectPS", "LegacyEffectPS", "ps", lit), ("GlowPS", "LegacyGlowMotionPS", "ps", []))])

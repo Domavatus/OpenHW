@@ -13,6 +13,7 @@ Choose **Graphics API** on the Launcher home screen and start the game again. **
 | Raster binding cache (`HW_VULKAN_BIND_CACHE=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark and smoke test |
 | Resident ship hull geometry (`HW_VULKAN_PERSISTENT_GEOMETRY=0` disables) | Default | Default; mission-lit like DirectX 12 when ray tracing is off |
 | Ambient light for ships without path tracing (Video → Path tracing → AMBIENT LIGHT, `rasterAmbient` in `Homeworld.cfg`, default 0%) | Available; not yet verified on Windows | Available |
+| Instanced opaque hulls (`HW_VULKAN_INSTANCING=0` disables) | Default (shared grouping, now one pass) | Default; image-identical in the Linux raster benchmark, CPU time unchanged in measured scenes; no indirect drawing |
 | Texture uploads without queue waits (`HW_VULKAN_DEFERRED_UPLOADS=0` disables) | Not applicable | Default; image-identical in the Linux raster benchmark |
 | Batched sensor points (`HW_BATCH_POINTS=1`, off by default) | Untested; uses the shared recorder | Experimental; verified pixel-identical in the Linux point benchmark |
 

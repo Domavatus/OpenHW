@@ -1,6 +1,6 @@
 // CPU light selection, shadow fitting and material math are shared with the
 // existing renderer. All allocations, shadow draws and replay below are Vulkan.
-struct NativeRasterFlight {Buffer lighting,indices,instances;};
+struct NativeRasterFlight {Buffer lighting,indices,instances,shipStates;};
 NativeRasterFlight rasterFlights[3];
 std::vector<hwmodern::ResolvedSceneLight> canonicalRasterLights;
 bool rasterLightsConfigured=false;
@@ -20,7 +20,7 @@ void initializeRasterShadow() {
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};info.attachmentCount=1;info.pAttachments=&depth;info.subpassCount=1;info.pSubpasses=&subpass;info.dependencyCount=2;info.pDependencies=dependencies;check(vkCreateRenderPass(device,&info,nullptr,&shadowPass),"native shadow pass");shadowFramebuffer=framebuffer(shadowPass,&shadowMap->view,1,2048,2048);
 }
 void shutdownRasterLighting() {
-    for(auto &flight:rasterFlights){flight.lighting.reset();flight.indices.reset();flight.instances.reset();}
+    for(auto &flight:rasterFlights){flight.lighting.reset();flight.indices.reset();flight.instances.reset();flight.shipStates.reset();}
     if(shadowFramebuffer)vkDestroyFramebuffer(device,shadowFramebuffer,nullptr);shadowFramebuffer={};if(shadowPass)vkDestroyRenderPass(device,shadowPass,nullptr);shadowPass={};shadowMap.reset();canonicalRasterLights.clear();
 }
 void prepareRasterLighting() {
@@ -33,6 +33,17 @@ void prepareRasterLighting() {
     flight.lighting.reserve(sizeof(lighting),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);memcpy(flight.lighting.mapped,&lighting,sizeof(lighting));
     const auto &indices=hwlegacyd3d12::missionIndices;flight.indices.reserve(std::max<size_t>(1,indices.size())*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);if(!indices.empty())memcpy(flight.indices.mapped,indices.data(),indices.size()*4);
     const auto &instances=hwlegacyd3d12::missionShadowInstances;flight.instances.reserve(std::max<size_t>(1,instances.size())*64,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);if(!instances.empty())memcpy(flight.instances.mapped,instances.data(),instances.size()*64);
+}
+// Groups repeated opaque hulls with the D3D12 rules (after mission lighting,
+// which they compare); LegacyShipInstanceVS reads each instance's fixed state
+// from binding 28. A batch ends before the next snapshot copy of the target.
+void prepareShipInstances() {
+    auto &batches=hwlegacyd3d12::shipRasterBatches;batches.clear();
+    if(shipInstancing&&std::any_of(gCommands.begin(),gCommands.end(),hwlegacyd3d12::batchableHull))
+        hwlegacyd3d12::groupShipHulls(gCommands.size(),[](size_t first){size_t limit=SIZE_MAX;for(size_t s:gSnapshots)if(s>first)limit=std::min(limit,s);return limit;});
+    const auto &states=hwlegacyd3d12::shipRasterStates;const size_t used=batches.empty()?0:states.size();
+    auto &buffer=rasterFlights[frameIndex].shipStates;buffer.reserve(std::max<size_t>(1,used)*sizeof(GpuFixedFunctionState),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    for(size_t k=0;k<used;++k)memcpy(static_cast<char*>(buffer.mapped)+k*sizeof(GpuFixedFunctionState),&gFrameFixedStates[states[k]],sizeof(GpuFixedFunctionState));
 }
 void bindRasterDescriptors(VkCommandBuffer commands,VkDescriptorSet descriptors,size_t slot,bool shadow) {
     const RasterUniformLayout layout;const size_t base=slot*layout.stride;
@@ -58,9 +69,9 @@ VkDescriptorSet rasterDescriptors(const RasterCommand &c,size_t index,Frame &f,u
     auto sourceTexture=gTextures.find(sky&&c.skyNorthTexture?c.skyNorthTexture:c.state.texture);const unsigned sampleIndex=sourceTexture==gTextures.end()?60u:samplerIndex(sourceTexture->second);
     const auto descriptorKey=std::make_pair(imageKey,sampleIndex);auto cached=f.rasterDescriptors.find(descriptorKey);if(cached!=f.rasterDescriptors.end())return cached->second;
     VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};allocation.descriptorPool=f.descriptors;allocation.descriptorSetCount=1;allocation.pSetLayouts=&descriptorLayout;VkDescriptorSet descriptors{};check(vkAllocateDescriptorSets(device,&allocation,&descriptors),"native raster descriptors");
-    auto &lighting=rasterFlights[frameIndex];VkDescriptorBufferInfo buffers[]={{f.constants.handle,0,sizeof(draw)},{f.constants.handle,0,sizeof(fixed)},{lighting.lighting.handle,0,sizeof(hwlegacyd3d12::missionLighting)},{f.constants.handle,0,8},{f.constants.handle,0,16},{lighting.indices.handle,0,VK_WHOLE_SIZE},{lighting.instances.handle,0,VK_WHOLE_SIZE}};
-    std::vector<VkWriteDescriptorSet> writes;std::vector<VkDescriptorImageInfo> imageInfos;writes.reserve(19);imageInfos.reserve(12);
-    for(unsigned i=0;i<7;++i){VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};w.dstSet=descriptors;w.dstBinding=i<5?i:i==5?19:20;w.descriptorCount=1;w.descriptorType=i<5?(i==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC):VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;w.pBufferInfo=&buffers[i];writes.push_back(w);}
+    auto &lighting=rasterFlights[frameIndex];VkDescriptorBufferInfo buffers[]={{f.constants.handle,0,sizeof(draw)},{f.constants.handle,0,sizeof(fixed)},{lighting.lighting.handle,0,sizeof(hwlegacyd3d12::missionLighting)},{f.constants.handle,0,8},{f.constants.handle,0,16},{lighting.indices.handle,0,VK_WHOLE_SIZE},{lighting.instances.handle,0,VK_WHOLE_SIZE},{lighting.shipStates.handle,0,VK_WHOLE_SIZE}};
+    std::vector<VkWriteDescriptorSet> writes;std::vector<VkDescriptorImageInfo> imageInfos;writes.reserve(20);imageInfos.reserve(12);
+    for(unsigned i=0;i<8;++i){VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};w.dstSet=descriptors;w.dstBinding=i<5?i:i==5?19:i==6?20:28;w.descriptorCount=1;w.descriptorType=i<5?(i==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC):VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;w.pBufferInfo=&buffers[i];writes.push_back(w);}
     for(unsigned i=0;i<12;++i){if(i==3||i==4)continue;auto image=images[i]?images[i]:white;imageInfos.push_back({VK_NULL_HANDLE,image->view,i==2?VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};w.dstSet=descriptors;w.dstBinding=16+i;w.descriptorCount=1;w.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;w.pImageInfo=&imageInfos.back();writes.push_back(w);}
     for(unsigned i=0;i<2;++i){imageInfos.push_back({i?comparisonSampler:rasterSamplers[sampleIndex],VK_NULL_HANDLE,VK_IMAGE_LAYOUT_UNDEFINED});VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};w.dstSet=descriptors;w.dstBinding=32+i;w.descriptorCount=1;w.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLER;w.pImageInfo=&imageInfos.back();writes.push_back(w);}
     vkUpdateDescriptorSets(device,unsigned(writes.size()),writes.data(),0,nullptr);f.rasterDescriptors.emplace(descriptorKey,descriptors);return descriptors;

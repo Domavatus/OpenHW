@@ -381,7 +381,8 @@ Sample fleetFrame(unsigned ships, float cameraDegrees, bool resident)
 // Cached and uncached replay must produce the same bytes, and ships must be visible.
 // Resident hulls must cover the same pixels as immediate ones; they are mission-lit
 // like D3D12 hulls, so their colours differ. Streaming them because device memory
-// is refused, or re-uploading them after the mesh is forgotten, must not change a byte.
+// is refused, or re-uploading them after the mesh is forgotten, must not change a byte;
+// neither may drawing repeated resident hulls as instances.
 void verifyFleets()
 {
     for (unsigned ships : kFleets)
@@ -397,6 +398,12 @@ void verifyFleets()
         require(images[0] == images[1], "cached bindings change the fleet image");
         auto residentImage = [&] { return capture([ships] { recordFleet(ships, 15, true); }, false, residentDraws, kFleetWidth, kFleetHeight); };
         const auto resident = residentImage();
+        const unsigned instanced = hwvulkan::lastFrameStats().instancedHulls;
+        hwvulkan::shipInstancing = false;
+        require(residentImage() == resident, "instanced hulls change the fleet image");
+        require(hwvulkan::lastFrameStats().instancedHulls == 0, "instancing must be off when disabled");
+        hwvulkan::shipInstancing = true;
+        require(instanced > 0, "repeated resident hulls must be instanced");
         auto coverage = [](const std::vector<unsigned char> &image) {
             std::vector<bool> lit(image.size() / 4);
             for (size_t p = 0; p < lit.size(); ++p) lit[p] = image[p * 4] || image[p * 4 + 1] || image[p * 4 + 2];
@@ -416,7 +423,7 @@ void verifyFleets()
         size_t lit = 0;
         for (size_t p = 0; p < images[0].size(); p += 4) lit += images[0][p] || images[0][p + 1] || images[0][p + 2];
         require(lit > size_t(kFleetWidth) * kFleetHeight / 50, "fleet must cover the image");
-        std::printf("# fleet %u ships: %u draws, %zu lit pixels; cached and uncached images identical, resident coverage identical, streamed and re-uploaded resident images identical\n", ships, draws, lit);
+        std::printf("# fleet %u ships: %u draws, %zu lit pixels, %u resident hulls instanced; cached and uncached images identical, resident coverage identical, streamed, re-uploaded and non-instanced resident images identical\n", ships, draws, lit, instanced);
     }
 }
 
@@ -588,10 +595,11 @@ int main(int argc, char **argv) try
     if (fleets)
         for (unsigned ships : kFleets)
             for (bool moving : {false, true})
-                measure(std::string("fleet_") + (moving ? "moving" : "fixed"), ships, {"cache_off", "cache_on", "resident"},
+                measure(std::string("fleet_") + (moving ? "moving" : "fixed"), ships, {"cache_off", "cache_on", "resident", "instanced"},
                         [ships, moving](unsigned v, unsigned iteration) {
                             hwvulkan::bindingCache = v != 0;
-                            return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f, v == 2);
+                            hwvulkan::shipInstancing = v == 3;
+                            return fleetFrame(ships, moving ? 15.0f + iteration * 2.0f : 15.0f, v >= 2);
                         });
     if (uploads)
         for (unsigned count : kUploadCounts)
@@ -599,7 +607,7 @@ int main(int argc, char **argv) try
                 hwvulkan::deferredUploads = v == 1;
                 return uploadFrame(count, iteration);
             });
-    hwvulkan::deferredUploads = true;
+    hwvulkan::deferredUploads = hwvulkan::shipInstancing = true;
     hwvulkan::shutdown();
     require(hwvulkan::validationErrors == 0, "Vulkan validation errors");
     return 0;

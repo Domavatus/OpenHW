@@ -23,14 +23,15 @@ struct RasterBounds
 {
     double left = 0, top = 0, right = 0, bottom = 0;
     enum { Unchecked, Valid, Unknown } status = Unchecked;
+    // Valid bounds widened outward to float (left, top, right, bottom), so the
+    // ordering tests below stay conservative.
+    float rect[4] = {};
 };
 
 std::vector<ShipRasterBatch> shipRasterBatches;
 std::vector<UINT> shipRasterStates;
 std::vector<ShipIndirectGroup> shipIndirectGroups;
 std::vector<RasterBounds> shipRasterBounds;
-std::vector<size_t> nextSameHull;
-std::unordered_map<const ImmutableRasterGeometry *, size_t> nextHullByGeometry;
 ShipRasterBatchStats lastShipRasterBatches;
 
 bool batchableHull(const RasterCommand &command)
@@ -165,23 +166,42 @@ const RasterBounds &shipDrawBounds(size_t index)
                 return bounds;
     }
     bounds.status = RasterBounds::Valid;
+    constexpr float wide = std::numeric_limits<float>::infinity();
+    bounds.rect[0] = std::nextafter(float(bounds.left), -wide);
+    bounds.rect[1] = std::nextafter(float(bounds.top), -wide);
+    bounds.rect[2] = std::nextafter(float(bounds.right), wide);
+    bounds.rect[3] = std::nextafter(float(bounds.bottom), wide);
     return bounds;
 }
 
-bool canMoveHull(size_t first, size_t candidate)
+// Per command, for the ordering test of groupShipHulls: where it is drawn (its
+// own index, or the first draw of the batch that took it), the next member of
+// its batch, and its screen rectangle, one array per edge so the test
+// vectorizes. Unknown bounds cover the whole screen.
+struct HullOrder
 {
-    for (size_t i = first + 1; i < candidate; ++i)
-    {
-        if (shipRasterBatches[i].moved)
-            continue;
-        const auto &moving = shipDrawBounds(candidate);
-        const auto &crossed = shipDrawBounds(i);
-        if (moving.status != RasterBounds::Valid || crossed.status != RasterBounds::Valid ||
-            !(moving.right < crossed.left || crossed.right < moving.left ||
-              moving.bottom < crossed.top || crossed.bottom < moving.top))
-            return false;
-    }
-    return true;
+    std::vector<UINT> drawnAt, next;
+    std::vector<float> left, top, right, bottom;
+};
+HullOrder hullOrder;
+struct OpenHullBatch
+{
+    size_t first, last, limit;
+};
+std::unordered_map<const ImmutableRasterGeometry *, std::vector<OpenHullBatch>> openHullBatches;
+
+// Whether moving draw `d` up to `first` would cross a draw it may overlap: any
+// draw between them that is still drawn after `first`.
+bool crossesOverlap(size_t first, size_t d)
+{
+    const auto &o = hullOrder;
+    const float l = o.left[d], t = o.top[d], r = o.right[d], b = o.bottom[d];
+    const UINT after = static_cast<UINT>(first);
+    unsigned overlaps = 0;
+    for (size_t x = first + 1; x < d; ++x)
+        overlaps |= unsigned(o.drawnAt[x] > after) & unsigned(l <= o.right[x]) & unsigned(o.left[x] <= r) &
+                    unsigned(t <= o.bottom[x]) & unsigned(o.top[x] <= b);
+    return overlaps;
 }
 
 void prepareShipIndirectGroups(ID3D12Device *device, size_t count)
@@ -224,6 +244,79 @@ void prepareShipIndirectGroups(ID3D12Device *device, size_t count)
     }
 }
 
+// Groups repeated opaque hulls of the first `count` commands into instanced
+// batches, shared by D3D12 and Vulkan. Each batch's first draw gets
+// firstInstance/instanceCount into shipRasterStates; its other draws are
+// marked moved. A batch never reaches `barrier(first)`, the next copy of the
+// target, nor crosses a draw it could overlap on screen.
+template <class Barrier>
+void groupShipHulls(size_t count, Barrier barrier)
+{
+    shipRasterBatches.assign(count, {});
+    shipRasterBounds.assign(count, {});
+    shipRasterStates.clear();
+    shipIndirectGroups.clear();
+    auto &o = hullOrder;
+    o.drawnAt.resize(count);
+    o.next.assign(count, static_cast<UINT>(count));
+    for (auto *edge : {&o.left, &o.top, &o.right, &o.bottom})
+        edge->resize(count);
+    openHullBatches.clear();
+
+    // One pass in draw order. A hull joins the oldest open batch of its mesh
+    // and material that it can reach without crossing an overlapping draw;
+    // otherwise it opens a batch. Batches close after 192 commands, at the
+    // barrier and at any command that is not a draw.
+    constexpr float wide = std::numeric_limits<float>::infinity();
+    size_t boundary = 0;
+    for (size_t d = 0; d < count; ++d)
+    {
+        const auto &draw = gCommands[d];
+        o.drawnAt[d] = static_cast<UINT>(d);
+        if (draw.type != RasterCommand::Draw)
+        {
+            boundary = d + 1;
+            continue;
+        }
+        const auto &bounds = shipDrawBounds(d);
+        const bool known = bounds.status == RasterBounds::Valid;
+        o.left[d] = known ? bounds.rect[0] : -wide;
+        o.top[d] = known ? bounds.rect[1] : -wide;
+        o.right[d] = known ? bounds.rect[2] : wide;
+        o.bottom[d] = known ? bounds.rect[3] : wide;
+        if (!batchableHull(draw))
+            continue;
+        auto &open = openHullBatches[draw.immutableGeometry.get()];
+        open.erase(std::remove_if(open.begin(), open.end(), [&](const OpenHullBatch &batch) {
+            return batch.first < boundary || batch.limit <= d;
+        }), open.end());
+        const auto joins = [&](const OpenHullBatch &batch) {
+            return known && sameHullMaterial(batch.first, d) && !crossesOverlap(batch.first, d);
+        };
+        const auto batch = std::find_if(open.begin(), open.end(), joins);
+        if (batch == open.end())
+        {
+            open.push_back({d, d, std::min({count, d + 192, barrier(d)})});
+            continue;
+        }
+        o.next[batch->last] = static_cast<UINT>(d);
+        o.drawnAt[d] = static_cast<UINT>(batch->first);
+        batch->last = d;
+        shipRasterBatches[d].moved = true;
+    }
+
+    for (size_t first = 0; first < count; ++first)
+    {
+        auto &batch = shipRasterBatches[first];
+        if (batch.moved || o.next[first] == count)
+            continue;
+        batch.firstInstance = static_cast<UINT>(shipRasterStates.size());
+        for (size_t member = first; member < count; member = o.next[member])
+            shipRasterStates.push_back(static_cast<UINT>(gCommands[member].fixedStateIndex));
+        batch.instanceCount = static_cast<UINT>(shipRasterStates.size()) - batch.firstInstance;
+    }
+}
+
 PreparedShipBatches prepareShipRasterBatches(ID3D12Device *device, ID3D12GraphicsCommandList *list,
     D3D12_GPU_VIRTUAL_ADDRESS fixedStates, size_t count, const SnapshotCopyTarget *copies, size_t copyCount)
 {
@@ -233,59 +326,23 @@ PreparedShipBatches prepareShipRasterBatches(ID3D12Device *device, ID3D12Graphic
         candidates > UINT_MAX / fixedStateStride) return {};
     try
     {
-        shipRasterBatches.assign(count, {});
-        shipRasterBounds.assign(count, {});
-        shipRasterStates.clear();
-        shipIndirectGroups.clear();
-        nextSameHull.assign(count, count);
-        nextHullByGeometry.clear();
-        size_t orderBoundary = count;
-        for (size_t i = count; i-- > 0;)
-        {
-            const auto &draw = gCommands[i];
-            if (draw.type != RasterCommand::Draw)
-                orderBoundary = i;
-            if (!batchableHull(draw))
-                continue;
-            const auto location = nextHullByGeometry.emplace(draw.immutableGeometry.get(), i);
-            if (!location.second)
-            {
-                if (location.first->second < orderBoundary)
-                    nextSameHull[i] = location.first->second;
-                location.first->second = i;
-            }
-        }
-
-        for (size_t first = 0; first < count; ++first)
-        {
-            auto &batch = shipRasterBatches[first];
-            if (batch.moved || nextSameHull[first] == count)
-                continue;
-            // Limit ordering checks to nearby draws even in fleet-scale scenes.
-            size_t limit = std::min(count, first + 192);
+        groupShipHulls(count, [&](size_t first) {
+            size_t limit = count;
             for (size_t i = 0; i < copyCount; ++i)
                 if (copies[i].target && copies[i].commandCount > first)
                     limit = std::min(limit, copies[i].commandCount);
-            for (size_t j = nextSameHull[first]; j < limit; j = nextSameHull[j])
-            {
-                if (shipRasterBatches[j].moved ||
-                    !sameHullMaterial(first, j) || !canMoveHull(first, j))
-                    continue;
-                if (!batch.instanceCount)
-                {
-                    const auto &draw = gCommands[first];
-                    batch.pipeline = pipelineFor(device, draw, false, false,
-                        missionLightingEnabled && missionCaster(draw), true);
-                    if (!batch.pipeline)
-                        return {};
-                    batch.firstInstance = static_cast<UINT>(shipRasterStates.size());
-                    shipRasterStates.push_back(static_cast<UINT>(draw.fixedStateIndex));
-                    batch.instanceCount = 1;
-                }
-                shipRasterStates.push_back(static_cast<UINT>(gCommands[j].fixedStateIndex));
-                shipRasterBatches[j].moved = true;
-                ++batch.instanceCount;
-            }
+            return limit;
+        });
+        for (size_t first = 0; first < count; ++first)
+        {
+            auto &batch = shipRasterBatches[first];
+            if (!batch.instanceCount)
+                continue;
+            const auto &draw = gCommands[first];
+            batch.pipeline = pipelineFor(device, draw, false, false,
+                missionLightingEnabled && missionCaster(draw), true);
+            if (!batch.pipeline)
+                return {};
         }
         // Small views use the direct path. Fleets also cull individually bound
         // hull parts, even when their geometry/material could not be batched.

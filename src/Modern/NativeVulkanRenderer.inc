@@ -50,7 +50,7 @@ VkPipelineLayout pipelineLayout{};
 VkCommandPool uploadPool{};
 VkSampler sampler{}, comparisonSampler{};
 std::array<VkSampler,hwmodern::nativeTextureSamplerCount> rasterSamplers{};
-VkShaderModule vertexShader{},pixelShader{},skyVS{},skyPS{},litPixelShader{},shadowVertexShader{},shadowPixelShader{},effectPixelShader{},litEffectPixelShader{},glowPixelShader{};
+VkShaderModule vertexShader{},instanceVertexShader{},pixelShader{},skyVS{},skyPS{},litPixelShader{},shadowVertexShader{},shadowPixelShader{},effectPixelShader{},litEffectPixelShader{},glowPixelShader{};
 VkRenderPass shadowPass{};VkFramebuffer shadowFramebuffer{};
 bool opened=false, ready=false, recreate=false;
 std::string nativeLastError;
@@ -329,14 +329,14 @@ VkBlendFactor alphaBlendFactor(GLenum value) {
     else if(value==GL_ONE_MINUS_DST_COLOR)value=GL_ONE_MINUS_DST_ALPHA;
     return blendFactor(value);
 }
-VkPipeline pipeline(const RasterCommand &command,bool sky,bool shadow=false,unsigned guide=0) {
+VkPipeline pipeline(const RasterCommand &command,bool sky,bool shadow=false,unsigned guide=0,bool instanced=false) {
     const bool mission=!sky&&!shadow&&hwlegacyd3d12::missionLightingEnabled&&hwlegacyd3d12::missionCaster(command);
     auto s=command.state;if(!command.gpuFixedFunctionEnabled)s.cullFace=false;
     if(sky)s.polygonMode=GL_FILL;
-    const std::array<unsigned,8> key={unsigned(sky)|(unsigned(shadow)<<1)|(unsigned(mission)<<2)|(guide<<3)|(unsigned(s.polygonMode==GL_LINE)<<5),unsigned(s.blend),s.blendSrc,s.blendDst,unsigned(s.depthTest)|(unsigned(s.depthWrite)<<1),s.depthFunc,s.cullFace?s.cullMode:0,command.topology};
+    const std::array<unsigned,8> key={unsigned(sky)|(unsigned(shadow)<<1)|(unsigned(mission)<<2)|(guide<<3)|(unsigned(s.polygonMode==GL_LINE)<<5)|(unsigned(instanced)<<6),unsigned(s.blend),s.blendSrc,s.blendDst,unsigned(s.depthTest)|(unsigned(s.depthWrite)<<1),s.depthFunc,s.cullFace?s.cullMode:0,command.topology};
     auto found=pipelines.find(key);if(found!=pipelines.end())return found->second;
     VkPipelineShaderStageCreateInfo stages[2]={{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
-    stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=sky?skyVS:shadow?shadowVertexShader:vertexShader;stages[0].pName=sky?"MissionSkyVS":shadow?"MissionShadowVS":"LegacyVS";
+    stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=sky?skyVS:shadow?shadowVertexShader:instanced?instanceVertexShader:vertexShader;stages[0].pName=sky?"MissionSkyVS":shadow?"MissionShadowVS":instanced?"LegacyShipInstanceVS":"LegacyVS";
     stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=sky?skyPS:shadow?shadowPixelShader:guide==2?glowPixelShader:guide?mission?litEffectPixelShader:effectPixelShader:mission?litPixelShader:pixelShader;stages[1].pName=sky?"MissionSkyPS":shadow?"MissionShadowPS":guide==2?"LegacyGlowMotionPS":guide?"LegacyEffectPS":"LegacyPS";
     VkVertexInputBindingDescription binding{0,sizeof(RasterVertex),VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attributes[]={{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32A32_SFLOAT,16},{2,0,VK_FORMAT_R32G32_SFLOAT,32},{3,0,VK_FORMAT_R32G32B32A32_SFLOAT,40},{4,0,VK_FORMAT_R32_SFLOAT,56},{5,0,VK_FORMAT_R32_SFLOAT,60}};
@@ -538,7 +538,7 @@ void shutdown() {
     for(auto &f:frames){f.uploads.retire();f.geometry.clear();f.geometryUploads.clear();f.geometryStaging.reset();}pendingUploads.retire();
     for(auto &weak:residentGeometry)if(auto resident=weak.lock())resident->release();residentGeometry.clear();
     for(auto &f:frames){f.imageReferences.clear();f.retainedImages.clear();f.vertices.reset();f.indices.reset();f.constants.reset();f.readback.reset();f.backgroundVertices.reset();f.backgroundConstants.reset();if(f.descriptors)vkDestroyDescriptorPool(device,f.descriptors,nullptr);if(f.fence)vkDestroyFence(device,f.fence,nullptr);if(f.acquired)vkDestroySemaphore(device,f.acquired,nullptr);if(f.pool)vkDestroyCommandPool(device,f.pool,nullptr);if(f.timestamps)vkDestroyQueryPool(device,f.timestamps,nullptr);f.timestamps={};f.timed=false;f.descriptors={};f.fence={};f.acquired={};f.pool={};f.commands={};}
-    for(auto module:{vertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
+    for(auto module:{vertexShader,instanceVertexShader,pixelShader,skyVS,skyPS,litPixelShader,shadowVertexShader,shadowPixelShader,effectPixelShader,litEffectPixelShader,glowPixelShader})if(module)vkDestroyShaderModule(device,module,nullptr);vertexShader=instanceVertexShader=pixelShader=skyVS=skyPS=litPixelShader=shadowVertexShader=shadowPixelShader=effectPixelShader=litEffectPixelShader=glowPixelShader={};
     for(auto &sample:rasterSamplers){if(sample)vkDestroySampler(device,sample,nullptr);sample={};}
     if(sampler)vkDestroySampler(device,sampler,nullptr);if(comparisonSampler)vkDestroySampler(device,comparisonSampler,nullptr);sampler=comparisonSampler={};
     if(pipelineLayout)vkDestroyPipelineLayout(device,pipelineLayout,nullptr);pipelineLayout={};if(descriptorLayout)vkDestroyDescriptorSetLayout(device,descriptorLayout,nullptr);descriptorLayout={};if(uploadPool)vkDestroyCommandPool(device,uploadPool,nullptr);uploadPool={};
@@ -639,7 +639,7 @@ bool initialize(void *window,unsigned w,unsigned h) try {
 #endif
     vkGetDeviceQueue(device,family,0,&queue);vkGetDeviceQueue(device,nativeQueues.present.family,nativeQueues.present.index,&nativePresentQueue);vkGetDeviceQueue(device,nativeQueues.acquire.family,nativeQueues.acquire.index,&nativeAcquireQueue);vkGetDeviceQueue(device,nativeQueues.async.family,nativeQueues.async.index,&nativeAsyncQueue);
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pool.queueFamilyIndex=family;pool.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;check(vkCreateCommandPool(device,&pool,nullptr,&uploadPool),"upload pool");
-    std::vector<VkDescriptorSetLayoutBinding> bindings;for(unsigned i=0;i<5;++i)bindings.push_back({i,i==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<12;++i)bindings.push_back({16+i,(i==3||i==4)?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<2;++i)bindings.push_back({32+i,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr});
+    std::vector<VkDescriptorSetLayoutBinding> bindings;for(unsigned i=0;i<5;++i)bindings.push_back({i,i==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<12;++i)bindings.push_back({16+i,(i==3||i==4)?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS,nullptr});for(unsigned i=0;i<2;++i)bindings.push_back({32+i,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr});bindings.push_back({28,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr});
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layout.bindingCount=unsigned(bindings.size());layout.pBindings=bindings.data();check(vkCreateDescriptorSetLayout(device,&layout,nullptr,&descriptorLayout),"descriptor layout");
     VkPipelineLayoutCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pipelineInfo.setLayoutCount=1;pipelineInfo.pSetLayouts=&descriptorLayout;check(vkCreatePipelineLayout(device,&pipelineInfo,nullptr,&pipelineLayout),"pipeline layout");
     VkSamplerCreateInfo sample{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};sample.magFilter=sample.minFilter=VK_FILTER_LINEAR;sample.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sample.addressModeU=sample.addressModeV=sample.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;sample.maxLod=VK_LOD_CLAMP_NONE;check(vkCreateSampler(device,&sample,nullptr,&sampler),"sampler");sample.compareEnable=VK_TRUE;sample.compareOp=VK_COMPARE_OP_LESS_OR_EQUAL;sample.addressModeU=sample.addressModeV=sample.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;sample.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;check(vkCreateSampler(device,&sample,nullptr,&comparisonSampler),"comparison sampler");
@@ -653,7 +653,7 @@ bool initialize(void *window,unsigned w,unsigned h) try {
     for(auto &f:frames){check(vkCreateCommandPool(device,&pool,nullptr,&f.pool),"frame command pool");
         if(nativeStatsEnabled&&properties.limits.timestampComputeAndGraphics){VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};query.queryType=VK_QUERY_TYPE_TIMESTAMP;query.queryCount=kGpuMarks;check(vkCreateQueryPool(device,&query,nullptr,&f.timestamps),"frame timestamps");}VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};allocate.commandPool=f.pool;allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;allocate.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&allocate,&f.commands),"frame commands");VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fence.flags=VK_FENCE_CREATE_SIGNALED_BIT;check(vkCreateFence(device,&fence,nullptr,&f.fence),"frame fence");VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&semaphore,nullptr,&f.acquired),"acquire semaphore");
         VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,65536},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,163840},{VK_DESCRIPTOR_TYPE_SAMPLER,32768},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,32768},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,4096},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,65536},{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,8}};VkDescriptorPoolCreateInfo descriptors{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};descriptors.maxSets=16384;descriptors.poolSizeCount=raySupported?7:6;descriptors.pPoolSizes=sizes;check(vkCreateDescriptorPool(device,&descriptors,nullptr,&f.descriptors),"frame descriptors");}
-    vertexShader=shader(shaders::FullVS,sizeof(shaders::FullVS));pixelShader=shader(shaders::FullPS,sizeof(shaders::FullPS));litPixelShader=shader(shaders::LitPS,sizeof(shaders::LitPS));shadowVertexShader=shader(shaders::FullShadowVS,sizeof(shaders::FullShadowVS));shadowPixelShader=shader(shaders::FullShadowPS,sizeof(shaders::FullShadowPS));effectPixelShader=shader(shaders::EffectPS,sizeof(shaders::EffectPS));litEffectPixelShader=shader(shaders::LitEffectPS,sizeof(shaders::LitEffectPS));glowPixelShader=shader(shaders::GlowPS,sizeof(shaders::GlowPS));skyVS=shader(shaders::SkyVS,sizeof(shaders::SkyVS));skyPS=shader(shaders::SkyPS,sizeof(shaders::SkyPS));
+    vertexShader=shader(shaders::FullVS,sizeof(shaders::FullVS));instanceVertexShader=shader(shaders::FullInstanceVS,sizeof(shaders::FullInstanceVS));pixelShader=shader(shaders::FullPS,sizeof(shaders::FullPS));litPixelShader=shader(shaders::LitPS,sizeof(shaders::LitPS));shadowVertexShader=shader(shaders::FullShadowVS,sizeof(shaders::FullShadowVS));shadowPixelShader=shader(shaders::FullShadowPS,sizeof(shaders::FullShadowPS));effectPixelShader=shader(shaders::EffectPS,sizeof(shaders::EffectPS));litEffectPixelShader=shader(shaders::LitEffectPS,sizeof(shaders::LitEffectPS));glowPixelShader=shader(shaders::GlowPS,sizeof(shaders::GlowPS));skyVS=shader(shaders::SkyVS,sizeof(shaders::SkyVS));skyPS=shader(shaders::SkyPS,sizeof(shaders::SkyPS));
     const unsigned pixel=~0u;white=rgba(1,1,&pixel);if(!createSwapchain(w,h))throw std::runtime_error("Vulkan surface is minimized");
     lighting={};lighting.reflectivity=1;lighting.roughness=.65f;lighting.exposure=1;ready=true;
     HW_DIAG_FPRINTF(stderr,"[Vulkan] Native device: %s; ray tracing %s, FSR %s, interpolation queues %s.\n",properties.deviceName,raySupported?"available":"unavailable",nativeFidelitySupported?"available":"unavailable",nativeQueues.interpolation?"available":"unavailable");return true;
@@ -714,6 +714,7 @@ static double elapsedMs(std::chrono::steady_clock::time_point from){return std::
 FrameStats lastFrameStats(){return nativeLastFrameStats;}
 bool bindingCache=[]{const char*v=std::getenv("HW_VULKAN_BIND_CACHE");return !v||v[0]!='0';}();
 bool deferredUploads=[]{const char*v=std::getenv("HW_VULKAN_DEFERRED_UPLOADS");return !v||v[0]!='0';}();
+bool shipInstancing=[]{const char*v=std::getenv("HW_VULKAN_INSTANCING");return !v||v[0]!='0';}();
 bool persistentGeometry=[]{const char*v=std::getenv("HW_VULKAN_PERSISTENT_GEOMETRY");return !v||v[0]!='0';}();
 // With HW_VULKAN_STATS=1, prints the mean of every 120 presented frames to stderr.
 // Gives each immutable run drawn this frame a device-local buffer, created on
@@ -774,12 +775,12 @@ void reportFrameStats() {
     static FrameStats sum;static double recordMax=0,gpuMax=0;static unsigned frames=0;static auto since=std::chrono::steady_clock::now();if(!nativeStatsEnabled)return;
     const auto &s=nativeLastFrameStats;sum.prepareMs+=s.prepareMs;sum.recordMs+=s.recordMs;recordMax=std::max(recordMax,s.recordMs);
     double gpu=0;for(unsigned i=0;i<kGpuPasses;++i){sum.gpuMs[i]+=s.gpuMs[i];gpu+=s.gpuMs[i];}gpuMax=std::max(gpuMax,gpu);
-    sum.draws+=s.draws;sum.redundantPipelineBinds+=s.redundantPipelineBinds;sum.vertexBufferBinds+=s.vertexBufferBinds;
+    sum.draws+=s.draws;sum.instancedHulls+=s.instancedHulls;sum.redundantPipelineBinds+=s.redundantPipelineBinds;sum.vertexBufferBinds+=s.vertexBufferBinds;
     sum.streamedBytes+=s.streamedBytes;sum.imageUploads+=s.imageUploads;sum.imageUploadBytes+=s.imageUploadBytes;sum.idleWaits+=s.idleWaits;
     sum.geometryUploads+=s.geometryUploads;sum.geometryStreamed+=s.geometryStreamed;sum.geometryUploadBytes+=s.geometryUploadBytes;
     if(++frames<120)return;const double n=frames,seconds=elapsedMs(since)/1000;since=std::chrono::steady_clock::now();
-    std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu geometry_uploads=%u geometry_upload_kib=%llu geometry_streamed=%u resident_geometry_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
-        frames,seconds,sum.draws/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.geometryUploads,sum.geometryUploadBytes/1024,sum.geometryStreamed,s.residentGeometryBytes/1024,sum.idleWaits,gpuMax);
+    std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f instanced_hulls=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu geometry_uploads=%u geometry_upload_kib=%llu geometry_streamed=%u resident_geometry_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
+        frames,seconds,sum.draws/n,sum.instancedHulls/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.geometryUploads,sum.geometryUploadBytes/1024,sum.geometryStreamed,s.residentGeometryBytes/1024,sum.idleWaits,gpuMax);
     for(unsigned i=0;i<kGpuPasses;++i)std::fprintf(stderr," %s=%.2f",gpuPassNames[i],sum.gpuMs[i]/n);std::fputc('\n',stderr);
     sum={};recordMax=gpuMax=0;frames=0;
 }
@@ -794,7 +795,7 @@ bool present() try {
         const auto material=materialImages(identity);f.retain(material.emission);f.retain(material.normal);f.retain(material.orm);}
     reflectionSky=0;for(const auto&c:gCommands)if(c.type==RasterCommand::MissionSky){reflectionSky=c.state.texture;memcpy(lighting.skyRows,c.skyConstants,sizeof(lighting.skyRows));lighting.skyRows[1][3]=environmentStrength;break;}
     prepareResidentGeometry(f);nativeFrameStats.residentGeometryBytes=residentGeometryBytes;
-    prepareComposite();prepareRays();prepareRasterLighting();prepareBackgrounds(f);prepareNativeEffectGuides();
+    prepareComposite();prepareRays();prepareRasterLighting();prepareShipInstances();prepareBackgrounds(f);prepareNativeEffectGuides();
     nativeFrameStats.prepareMs=elapsedMs(prepareStart);
     uint32_t imageIndex=0;auto acquired=nativeAcquireImage(f.acquired,&imageIndex);
     if(acquired==VK_ERROR_OUT_OF_DATE_KHR){for(auto &resident:f.geometryUploads)resident->release();f.geometryUploads.clear();recreate=true;hwglEndFrame();opened=false;return true;}
@@ -813,15 +814,19 @@ bool present() try {
     VkPipeline boundPipeline{};GeometryBinding boundGeometry{};bool viewportBound=false,scissorBound=false;VkViewport boundViewport{};VkRect2D boundScissor{};
     auto forgetBindings=[&]{boundPipeline={};boundGeometry={};viewportBound=scissorBound=false;};
     auto &stats=nativeFrameStats;stats.streamedBytes=gFrameVertices.size()*sizeof(RasterVertex)+gFrameIndices.size()*4+gCommands.size()*uniformLayout.stride;
+    const auto &batches=hwlegacyd3d12::shipRasterBatches;
     for(size_t i=0;i<gCommands.size();++i){const auto&c=gCommands[i];captureSnapshot(f.commands,pass,i);
         if(c.type==RasterCommand::Clear||std::find(std::begin(gSnapshots),std::end(gSnapshots),i)!=std::end(gSnapshots))forgetBindings();
+        // A hull drawn by an earlier instanced call; batches never span a snapshot.
+        if(i<batches.size()&&batches[i].moved){++stats.instancedHulls;continue;}
+        const unsigned instances=i<batches.size()&&batches[i].instanceCount?batches[i].instanceCount:1,firstInstance=instances>1?batches[i].firstInstance:0;
         if(c.type==RasterCommand::Clear){VkClearAttachment clear[2]{};unsigned count=0;if(c.clearMask&GL_COLOR_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;memcpy(clear[count].clearValue.color.float32,c.clearColor,16);++count;}if(c.clearMask&GL_DEPTH_BUFFER_BIT){clear[count].aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;clear[count++].clearValue.depthStencil.depth=c.clearDepth;}VkClearRect rect{{{0,0},extent},0,1};if(count)vkCmdClearAttachments(f.commands,count,clear,1,&rect);if((c.clearMask&GL_DEPTH_BUFFER_BIT)&&i<gSnapshots[HW_LEGACY_RASTER_WORLD])clearNativeEffectGuides(f.commands);continue;}
         if(c.type==RasterCommand::BackgroundMesh){recordBackground(f,c);forgetBindings();continue;}
         const bool sky=c.type==RasterCommand::MissionSky;
         const bool effects=gFrameGenerationGuidesEnabled&&isEffectGuideDraw(c,i,std::min(gSnapshots[HW_LEGACY_RASTER_WORLD],gCommands.size()));
         const unsigned guide=effects?(gTrackEngineGlow&&c.glowMotionValid&&!hwlegacyd3d12::missionCaster(c)?2u:1u):0u;
         auto descriptors=rasterDescriptors(c,i,f);
-        const VkPipeline drawPipeline=pipeline(c,sky,false,guide);++stats.draws;
+        const VkPipeline drawPipeline=pipeline(c,sky,false,guide,instances>1);++stats.draws;
         bindRasterDescriptors(f.commands,descriptors,i,false);
         if(drawPipeline!=boundPipeline||!bindingCache){++stats.pipelineBinds;stats.redundantPipelineBinds+=drawPipeline==boundPipeline;vkCmdBindPipeline(f.commands,VK_PIPELINE_BIND_POINT_GRAPHICS,drawPipeline);boundPipeline=drawPipeline;}
         // The raster target keeps GL's bottom-up row order until the composite
@@ -832,7 +837,7 @@ bool present() try {
         if(!bindingCache||!scissorBound||memcmp(&scissor,&boundScissor,sizeof scissor)){vkCmdSetScissor(f.commands,0,1,&scissor);boundScissor=scissor;scissorBound=true;}
         if(sky)vkCmdDraw(f.commands,3,1,0,0);else{const auto geometry=geometryBinding(f,c);VkDeviceSize offset=0;
             if(!bindingCache||geometry.vertices!=boundGeometry.vertices){++stats.vertexBufferBinds;vkCmdBindVertexBuffers(f.commands,0,1,&geometry.vertices,&offset);boundGeometry.vertices=geometry.vertices;}
-            if(c.indexCount){if(!bindingCache||geometry.indices!=boundGeometry.indices||geometry.indexOffset!=boundGeometry.indexOffset){vkCmdBindIndexBuffer(f.commands,geometry.indices,geometry.indexOffset,VK_INDEX_TYPE_UINT32);boundGeometry.indices=geometry.indices;boundGeometry.indexOffset=geometry.indexOffset;}vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),1,unsigned(c.firstIndex),int(c.firstVertex),0);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),1,unsigned(c.firstVertex),0);}
+            if(c.indexCount){if(!bindingCache||geometry.indices!=boundGeometry.indices||geometry.indexOffset!=boundGeometry.indexOffset){vkCmdBindIndexBuffer(f.commands,geometry.indices,geometry.indexOffset,VK_INDEX_TYPE_UINT32);boundGeometry.indices=geometry.indices;boundGeometry.indexOffset=geometry.indexOffset;}vkCmdDrawIndexed(f.commands,unsigned(c.indexCount),instances,unsigned(c.firstIndex),int(c.firstVertex),firstInstance);}else vkCmdDraw(f.commands,unsigned(c.vertexCount),instances,unsigned(c.firstVertex),firstInstance);}
     }
     captureSnapshot(f.commands,pass,gCommands.size());stats.recordMs=elapsedMs(recordStart);nativeLastFrameStats=stats;stats={};
     vkCmdEndRenderPass(f.commands);markGpu(3);recordComposite(f.commands,imageIndex);markGpu(8);

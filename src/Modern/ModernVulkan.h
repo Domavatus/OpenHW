@@ -42,6 +42,8 @@ struct FrameStats{
     // device memory was refused, and bytes resident in device memory.
     unsigned geometryUploads=0,geometryStreamed=0;
     unsigned long long geometryUploadBytes=0,residentGeometryBytes=0;
+    // Hulls drawn by instanced calls instead of a draw of their own.
+    unsigned instancedHulls=0;
 };
 FrameStats lastFrameStats();
 // Within one raster pass, skip re-binding an unchanged pipeline, vertex or index
@@ -53,6 +55,9 @@ extern bool persistentGeometry;
 // Record image uploads into one batch submitted ahead of the next frame. On unless
 // HW_VULKAN_DEFERRED_UPLOADS=0, which submits each upload and waits for the queue.
 extern bool deferredUploads;
+// Draw repeated opaque hulls as one instanced call each. On unless
+// HW_VULKAN_INSTANCING=0, which draws every hull on its own.
+extern bool shipInstancing;
 using ReadRayMaterial=bool(*)(unsigned,hwmodern::RayMaterialImage&);
 using ReadRasterMaterial=bool(*)(const void*,hwmodern::RayMaterialImage&);
 void setRasterMaterialReader(ReadRasterMaterial reader);
