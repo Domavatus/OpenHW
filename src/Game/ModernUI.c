@@ -2833,7 +2833,8 @@ static udword muiCommandLeftProcess(regionhandle region, smemsize ID,
         return RPR_Redraw;
     }
 
-    popupY = layout.action[0].y0 - uiScaleSize(4);
+    /* Open above the whole panel: the panel is drawn over anything it covers. */
+    popupY = layout.left.y0 - uiScaleSize(4);
     if (muiPointIn(&layout.action[0], mouseCursorX(), mouseCursorY()))
     {
         mrOpenFormationSubmenuAt(layout.action[0].x0, popupY);

@@ -3144,6 +3144,20 @@ static void mrModernizeMenuWidth(fescreen *screen)
 }
 
 
+/* Top for a menu that must end just above y: below its base atom's offset
+   lie its items, which may reach past the base atom's own height. */
+static sdword mrMenuTopAbove(fescreen *screen, sdword y)
+{
+    sdword index, bottom = 0;
+
+    for (index = 0; index < screen->nAtoms; ++index)
+    {
+        bottom = max(bottom, screen->atoms[index].y + screen->atoms[index].height);
+    }
+    y -= bottom;
+    return y < 4 ? 4 : y;
+}
+
 /* Code-native HUD entry points for the existing formation/tactics menus.  The
    menu callbacks remain the original Homeworld command paths; only the launch
    location moves into the new persistent command strip. */
@@ -3170,8 +3184,7 @@ void mrOpenFormationSubmenuAt(sdword x, sdword y)
     {
         feMenuDisappear(NULL, NULL);
     }
-    y -= screen->atoms[0].height;
-    if (y < 4) y = 4;
+    y = mrMenuTopAbove(screen, y);
     for (index = 0; index < screen->nAtoms; ++index)
     {
         bitClear(screen->atoms[index].status, FAS_Checked);
@@ -3216,8 +3229,7 @@ void mrOpenTacticsSubmenuAt(sdword x, sdword y)
     {
         feMenuDisappear(NULL, NULL);
     }
-    y -= screen->atoms[0].height;
-    if (y < 4) y = 4;
+    y = mrMenuTopAbove(screen, y);
     for (index = 0; index < screen->nAtoms; ++index)
     {
         bitClear(screen->atoms[index].status, FAS_Checked);
