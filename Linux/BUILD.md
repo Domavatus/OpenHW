@@ -125,9 +125,13 @@ In the final composite, each pixel looked for harvestable dust among all the clo
 screen tile can contain, even when the scene had none. It now stops at the first cloud on its
 ray when no harvestable dust is present; the result is the same. At the mission start this took
 the final pass from 16 ms to 11.8 ms. `HW_DUST_FULL_CANDIDATE_SCAN=1` restores the full scan.
-Most of the remaining dust time is the noise evaluated at each step of the ray march: about
-9.7 ms of the 12.5 ms screen-space pass, and most of the 4.6 ms spent re-marching cloud edges at
-full resolution in the final pass. Reducing it means fewer steps or lower resolution, which
+The final pass also contained two copies of the native dust march (for harvestable dust
+and for cloud edges); the Intel compiler then spilled registers inside its loops. With one
+call site the shader shrank from 14,885 to 9,262 instructions without spills, and the final
+pass from 11.8 to 8.6 ms with the same image.
+Most of the remaining dust time is the ray march itself: 64 steps for every cloud a ray
+crosses, and the first mission's large clouds overlap. Skipping the noise functions saves only
+about 0.2 ms of the 12 ms screen-space pass; the step count sets the cost. Reducing it means fewer steps or lower resolution, which
 changes the image. Video → Post effects → DUST QUALITY offers that choice (`dustQuality` in
 `Homeworld.cfg` or `/dustQuality 0-2`; High, the default, keeps the full image). Medium filters
 cloud edges from the quarter-resolution field instead of re-marching them; Low also halves the

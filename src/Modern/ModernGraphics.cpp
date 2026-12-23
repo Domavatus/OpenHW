@@ -2576,6 +2576,7 @@ float4 FilteredDustScreen(float2 uv)
     uint nativeTileBase = (nativeTile.y*16u+nativeTile.x)*8u;
     bool intersectsMedium = false;
     bool scanComplete = false;
+    bool resolveNative = false;
     [loop] for (uint word=0u;word<8u && !scanComplete;++word)
     {
         uint candidates= DustTileMasks[nativeTileBase+word];
@@ -2593,12 +2594,12 @@ float4 FilteredDustScreen(float2 uv)
             {
                 intersectsMedium = true;
                 // Bit 1 of enabled is runtime-only harvestable classification.
-                // Keep harvestable dust native-detail and preserve edge repair.
+                // Keep harvestable dust native-detail (resolved below).
                 if ((volume.enabled&2u)!=0u && DustQualityReduction() < 2u)
                 {
-                    float transmission;
-                    float3 scattering=ApplyVolumetricDust(uv,0.0,true,transmission);
-                    return float4(scattering,transmission);
+                    resolveNative = true;
+                    scanComplete = true;
+                    break;
                 }
                 // Bit 2: some harvestable volume is present this frame. Without
                 // one, the remaining candidates cannot change the result.
@@ -2692,10 +2693,12 @@ float4 FilteredDustScreen(float2 uv)
         total += sampleValue * weight;
         totalWeight += weight;
     }
-    if ((!resolveNativeEdge || DustQualityReduction() >= 1u) && totalWeight > 0.0001)
+    if (!resolveNative && (!resolveNativeEdge || DustQualityReduction() >= 1u) &&
+        totalWeight > 0.0001)
         return total / totalWeight;
-    // Thin geometry can have no compatible low-resolution sample. Resolve
-    // just that pixel rather than borrowing fog from behind the object.
+    // Harvestable dust, and thin geometry with no compatible low-resolution
+    // sample, resolve this pixel natively. One call site keeps one copy of
+    // the march in the presenter, which lowers its register pressure.
     float transmission;
     float3 scattering = ApplyVolumetricDust(uv, 0.0, true, transmission);
     return float4(scattering, transmission);
