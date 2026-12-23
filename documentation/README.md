@@ -20,6 +20,7 @@
 
 - [Windows source build](../Windows/BUILD_MODERN.md) · [Build the installer](../BUILD_INSTALLER.md)
 - [Renderer architecture and validation](MODERN_RENDERER_ROADMAP.md) · [Benchmark captures](../docs/BENCHMARK_MODE.md)
+- [Next-generation Vulkan renderer handoff](NEXTGEN_VULKAN_HANDOFF.md)
 - [Contributing](../CONTRIBUTING.md) · [Publication workflow](../docs/RELEASING.md) · [Server development](../server/README.md)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md) · [Contributor inventory](../docs/CONTRIBUTORS.md)
 

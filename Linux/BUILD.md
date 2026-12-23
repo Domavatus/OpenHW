@@ -96,7 +96,9 @@ instances, redundant pipeline
 and vertex-buffer binds, streamed KiB, CPU preparation and recording time, image
 uploads, hull-run uploads, streamed hull runs and resident hull KiB, idle waits, and mean GPU time per pass (rays, shadows, raster, dust volume,
 god rays, dust screen, reconstruction, final composite, tail) from timestamp queries
-read after the normal frame fence. Without the variable no query pools are created
+read after the normal frame fence. The line ends with the median and 95th percentile of
+the per-frame GPU total and of the interval between presents (`gpu_p50`, `gpu_p95`,
+`frame_p50`, `frame_p95`). Without the variable no query pools are created
 and no timestamps are written; with it, the raster benchmark's smallest point frame grows by
 about 7 µs on Iris Xe. `HW_VULKAN_HEADLESS=1` renders through
 `VK_EXT_headless_surface` while the SDL window still takes input, so a GPU that cannot

@@ -686,7 +686,8 @@ void markGpu(unsigned mark){auto &f=frames[frameIndex];if(f.timestamps)vkCmdWrit
 void readGpuTimes(Frame &f) {
     uint64_t marks[kGpuMarks];if(!f.timed)return;f.timed=false;
     if(vkGetQueryPoolResults(device,f.timestamps,0,kGpuMarks,sizeof marks,marks,sizeof marks[0],VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS)return;
-    for(unsigned i=0;i+1<kGpuMarks;++i)nativeFrameStats.gpuMs[i]=double(marks[i+1]-marks[i])*properties.limits.timestampPeriod/1e6;
+    // Bottom-of-pipe marks around an empty section can complete out of order.
+    for(unsigned i=0;i+1<kGpuMarks;++i)nativeFrameStats.gpuMs[i]=marks[i+1]>marks[i]?double(marks[i+1]-marks[i])*properties.limits.timestampPeriod/1e6:0.0;
 }
 } // namespace
 void beginFrame(unsigned w,unsigned h) {
@@ -775,13 +776,18 @@ void reportFrameStats() {
     static FrameStats sum;static double recordMax=0,gpuMax=0;static unsigned frames=0;static auto since=std::chrono::steady_clock::now();if(!nativeStatsEnabled)return;
     const auto &s=nativeLastFrameStats;sum.prepareMs+=s.prepareMs;sum.recordMs+=s.recordMs;recordMax=std::max(recordMax,s.recordMs);
     double gpu=0;for(unsigned i=0;i<kGpuPasses;++i){sum.gpuMs[i]+=s.gpuMs[i];gpu+=s.gpuMs[i];}gpuMax=std::max(gpuMax,gpu);
+    static std::vector<double> gpuTotals,intervals;static auto last=std::chrono::steady_clock::now();
+    gpuTotals.push_back(gpu);intervals.push_back(elapsedMs(last));last=std::chrono::steady_clock::now();
     sum.draws+=s.draws;sum.instancedHulls+=s.instancedHulls;sum.redundantPipelineBinds+=s.redundantPipelineBinds;sum.vertexBufferBinds+=s.vertexBufferBinds;
     sum.streamedBytes+=s.streamedBytes;sum.imageUploads+=s.imageUploads;sum.imageUploadBytes+=s.imageUploadBytes;sum.idleWaits+=s.idleWaits;
     sum.geometryUploads+=s.geometryUploads;sum.geometryStreamed+=s.geometryStreamed;sum.geometryUploadBytes+=s.geometryUploadBytes;
     if(++frames<120)return;const double n=frames,seconds=elapsedMs(since)/1000;since=std::chrono::steady_clock::now();
     std::fprintf(stderr,"[VulkanFrame] %u frames in %.1f s: draws=%.0f instanced_hulls=%.0f redundant_pipeline_binds=%.0f vertex_buffer_binds=%.0f streamed_kib=%.0f prepare_ms=%.3f record_ms=%.3f record_max_ms=%.3f image_uploads=%u image_upload_kib=%llu geometry_uploads=%u geometry_upload_kib=%llu geometry_streamed=%u resident_geometry_kib=%llu idle_waits=%u gpu_ms_max=%.2f gpu_ms",
         frames,seconds,sum.draws/n,sum.instancedHulls/n,sum.redundantPipelineBinds/n,sum.vertexBufferBinds/n,sum.streamedBytes/n/1024,sum.prepareMs/n,sum.recordMs/n,recordMax,sum.imageUploads,sum.imageUploadBytes/1024,sum.geometryUploads,sum.geometryUploadBytes/1024,sum.geometryStreamed,s.residentGeometryBytes/1024,sum.idleWaits,gpuMax);
-    for(unsigned i=0;i<kGpuPasses;++i)std::fprintf(stderr," %s=%.2f",gpuPassNames[i],sum.gpuMs[i]/n);std::fputc('\n',stderr);
+    for(unsigned i=0;i<kGpuPasses;++i)std::fprintf(stderr," %s=%.2f",gpuPassNames[i],sum.gpuMs[i]/n);
+    const auto percentile=[](std::vector<double> &v,double p){auto at=v.begin()+size_t(p*(v.size()-1));std::nth_element(v.begin(),at,v.end());return *at;};
+    std::fprintf(stderr," gpu_p50=%.2f gpu_p95=%.2f frame_p50=%.2f frame_p95=%.2f\n",percentile(gpuTotals,.5),percentile(gpuTotals,.95),percentile(intervals,.5),percentile(intervals,.95));
+    gpuTotals.clear();intervals.clear();
     sum={};recordMax=gpuMax=0;frames=0;
 }
 bool present() try {
